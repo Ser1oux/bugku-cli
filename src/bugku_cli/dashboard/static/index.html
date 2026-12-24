@@ -1,0 +1,1086 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Bugku 比赛真题自动刷题面板</title>
+<style>
+  :root {
+    --bg: #0b101b;
+    --panel: #121a2b;
+    --panel-2: #172136;
+    --border: #24324d;
+    --text: #e6edf7;
+    --muted: #8ea0bd;
+    --accent: #4f9cf9;
+    --green: #22c55e;
+    --yellow: #f59e0b;
+    --red: #ef4444;
+    --purple: #a78bfa;
+    --cyan: #06b6d4;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.5;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1420px; margin: 0 auto; padding: 20px 24px 48px; }
+  .header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 12px; margin-bottom: 18px;
+  }
+  .title-box h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: 0.2px; }
+  .title-box .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  button, select, input {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 12px; font-size: 13px; outline: none;
+  }
+  button { cursor: pointer; font-weight: 500; transition: background 0.15s, border-color 0.15s; }
+  button:hover { background: #1e2c48; border-color: #38507a; }
+  button.primary { background: #1e40af; border-color: #2563eb; }
+  button.primary:hover { background: #2563eb; }
+  button.danger { background: #7f1d1d; border-color: #b91c1c; }
+  button.danger:hover { background: #991b1b; }
+  button.sm { padding: 4px 9px; font-size: 12px; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .live-bar {
+    display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; margin-bottom: 16px;
+  }
+  @media (max-width: 960px) { .live-bar { grid-template-columns: 1fr; } }
+  .live-card {
+    background: linear-gradient(135deg, var(--panel) 0%, #142038 100%);
+    border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .live-card.active-border { border-color: rgba(245, 158, 11, 0.55); }
+  .live-card.scene-border { border-color: rgba(6, 182, 212, 0.55); }
+  .live-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+  .live-main { font-size: 15px; font-weight: 600; margin-top: 2px; }
+  .live-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace; }
+  .timer-pill {
+    font-size: 18px; font-weight: 700; color: var(--yellow);
+    background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35);
+    padding: 5px 12px; border-radius: 999px; white-space: nowrap;
+  }
+  .scene-pill {
+    font-size: 14px; font-weight: 600; color: var(--cyan);
+    background: rgba(6, 182, 212, 0.12); border: 1px solid rgba(6, 182, 212, 0.35);
+    padding: 4px 10px; border-radius: 999px; white-space: nowrap;
+  }
+
+  .kpi-grid {
+    display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-bottom: 18px;
+  }
+  @media (max-width: 1180px) { .kpi-grid { grid-template-columns: repeat(3, 1fr); } }
+  @media (max-width: 640px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+  .kpi {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 14px 16px;
+  }
+  .kpi .k-label { font-size: 12px; color: var(--muted); }
+  .kpi .k-val { font-size: 24px; font-weight: 700; margin-top: 4px; }
+  .kpi .k-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 18px; }
+  @media (max-width: 1024px) { .two-col { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 16px; margin-bottom: 18px;
+  }
+  .card-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 10px; margin-bottom: 12px;
+  }
+  .card-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+
+  .cat-row {
+    display: grid; grid-template-columns: 95px 1fr 120px 88px; align-items: center;
+    gap: 10px; padding: 7px 0; border-bottom: 1px solid rgba(36, 50, 77, 0.55); font-size: 13px;
+  }
+  .cat-row:last-child { border-bottom: none; }
+  .bar-bg { height: 8px; background: #1c2841; border-radius: 999px; overflow: hidden; }
+  .bar-fill { height: 100%; background: linear-gradient(90deg, #3b82f6, #22c55e); border-radius: 999px; transition: width 0.3s; }
+
+  .scroll-box { max-height: 290px; overflow-y: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid rgba(36, 50, 77, 0.6); }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--panel); z-index: 1; }
+  tr:hover td { background: rgba(79, 156, 249, 0.05); }
+
+  .badge {
+    display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  }
+  .b-todo { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; }
+  .b-in_progress { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
+  .b-paused { background: rgba(167, 139, 250, 0.2); color: #c4b5fd; }
+  .b-solved-cli { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
+  .b-solved-history { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; }
+  .b-skipped { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+  .b-given_up { background: rgba(244, 63, 94, 0.18); color: #fda4af; }
+
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .pagination { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+  .sync-banner {
+    background: rgba(59, 130, 246, 0.12); border: 1px solid rgba(59, 130, 246, 0.4);
+    border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px;
+    display: none; align-items: center; justify-content: space-between;
+  }
+  .sync-banner.show { display: flex; }
+
+  .event-item {
+    display: flex; gap: 10px; padding: 7px 0; border-bottom: 1px solid rgba(36, 50, 77, 0.5);
+    font-size: 12.5px;
+  }
+  .event-item:last-child { border-bottom: none; }
+  .event-time { color: var(--muted); white-space: nowrap; font-size: 11.5px; }
+  .event-type {
+    font-size: 11px; padding: 1px 6px; border-radius: 6px;
+    background: var(--panel-2); color: var(--accent); white-space: nowrap; height: fit-content;
+  }
+
+  .worker-badge {
+    display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 600;
+    background: rgba(79, 156, 249, 0.18); color: #93c5fd; border: 1px solid rgba(79, 156, 249, 0.35);
+    margin-right: 6px;
+  }
+  .active-list { display: flex; flex-direction: column; gap: 8px; width: 100%; margin-top: 6px; }
+  .active-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(245, 158, 11, 0.25);
+    border-radius: 8px; padding: 8px 10px;
+  }
+  .timer-pill-sm {
+    font-size: 14px; font-weight: 700; color: var(--yellow);
+    background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35);
+    padding: 3px 9px; border-radius: 999px; white-space: nowrap;
+  }
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(4, 8, 16, 0.72);
+    display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    max-width: 720px; width: 100%; max-height: 85vh; overflow-y: auto; padding: 20px;
+  }
+  .modal pre {
+    background: #090e18; border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px; white-space: pre-wrap; word-break: break-word; font-size: 12.5px;
+  }
+  .toast {
+    position: fixed; right: 20px; bottom: 20px; background: #1e293b;
+    border: 1px solid #3b82f6; color: var(--text); padding: 10px 14px;
+    border-radius: 10px; font-size: 13px; display: none; z-index: 60;
+  }
+  .toast.show { display: block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div class="title-box">
+      <h1>Bugku 比赛真题自动刷题进度面板</h1>
+      <div class="sub" id="subInfo">加载中...</div>
+    </div>
+    <div class="toolbar">
+      <button id="btnCookie" onclick="openCookieModal()">登录 Bugku</button>
+      <button onclick="copyAgentPrompt()">复制多代理提示词</button>
+      <button class="primary" id="btnSyncQuick" onclick="triggerSync(5)">快速同步(前5页)</button>
+      <button id="btnSyncFull" onclick="triggerSync(null)">全量同步题库</button>
+      <button onclick="refreshAll()">立即刷新</button>
+      <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:5px;">
+        <input type="checkbox" id="autoRefresh" checked /> 自动刷新(5s)
+      </label>
+    </div>
+  </div>
+
+  <div class="sync-banner" id="syncBanner">
+    <span id="syncText">同步中...</span>
+    <span class="mono" id="syncProgress"></span>
+  </div>
+
+  <!-- Inline Login Card (auto-shown when not logged in; also toggled by "登录 Bugku" button) -->
+  <div class="card" id="loginCard" style="display:none;border-color:rgba(79,156,249,0.55);background:linear-gradient(135deg,#121d33 0%,#162442 100%);">
+    <div class="card-head" style="margin-bottom:10px;">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <h2 style="margin:0;">登录 Bugku 账号</h2>
+        <button id="tabBtnPass" class="primary sm" onclick="switchAuthTab('pass')">账号密码登录（推荐）</button>
+        <button id="tabBtnCookie" class="sm" onclick="switchAuthTab('cookie')">粘贴 Cookie（微信/GitHub）</button>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="sm" onclick="checkAuthStatus()">检测登录态</button>
+        <button class="sm danger" onclick="logoutLocal()">退出登录</button>
+        <button class="sm" onclick="hideLoginCard()">收起</button>
+      </div>
+    </div>
+
+    <div id="authTabPass">
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+        <input type="text" id="loginUser" placeholder="Bugku 账号 / 邮箱 / 手机" autocomplete="username" style="min-width:200px;flex:1;" />
+        <input type="password" id="loginPass" placeholder="密码（仅用于向 Bugku 登录，不落盘）" autocomplete="current-password" style="min-width:200px;flex:1;" />
+        <input type="text" id="loginVcode" placeholder="输入验证码" style="width:130px;" onkeydown="if(event.key==='Enter')submitPasswordLogin()" />
+        <img id="captchaImg" alt="点击刷新验证码" title="点击刷新验证码" onclick="loadCaptcha()"
+             style="height:36px;min-width:110px;border-radius:6px;border:1px solid var(--border);cursor:pointer;background:#fff;object-fit:contain;" />
+        <button class="sm" onclick="loadCaptcha()">换一张</button>
+        <button class="primary" id="btnPassLogin" onclick="submitPasswordLogin()">立即登录</button>
+      </div>
+    </div>
+
+    <div id="authTabCookie" style="display:none;">
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;">
+        <textarea id="cookieInput" rows="2" placeholder="在浏览器登录 ctf.bugku.com 后，粘贴请求头里的 Cookie（例如 PHPSESSID=...; ...）" style="flex:1;min-width:300px;background:#090e18;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-family:monospace;font-size:12.5px;resize:vertical;"></textarea>
+        <button class="primary" id="btnSaveCookie" onclick="saveCookie()">保存并校验</button>
+      </div>
+    </div>
+
+    <div id="cookieStatusMsg" style="font-size:12.5px;margin-top:8px;min-height:18px;color:var(--muted);"></div>
+  </div>
+
+  <!-- Live status bar -->
+  <div class="live-bar">
+    <div class="live-card" id="currentChalCard" style="flex-direction:column;align-items:stretch;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <div class="live-label" id="curChalHeader">当前正在做的题（并行 0 题）</div>
+        <span style="font-size:11.5px;color:var(--muted);">支持多子代理同时计时</span>
+      </div>
+      <div id="curChalList" class="active-list">
+        <div class="live-meta">等待 AI 执行 bugku.exe next --start --worker sub-1 或 bugku.exe claim --count 4</div>
+      </div>
+    </div>
+
+    <div class="live-card" id="activeSceneCard">
+      <div style="min-width:0;">
+        <div class="live-label">当前唯一活跃靶机</div>
+        <div class="live-main" id="sceneTitle">当前无运行中靶机</div>
+        <div class="live-meta mono" id="sceneTarget" style="word-break:break-all;">—</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+        <div class="scene-pill mono" id="sceneCountdown" style="display:none;">--:--</div>
+        <button class="sm danger" id="btnStopScene" style="display:none;" onclick="stopScene()">关闭靶机</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- KPI cards -->
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="k-label">总题目量（比赛真题）</div>
+      <div class="k-val" id="kTotal">0</div>
+      <div class="k-sub" id="kTodo">待做 0 · 挂起 0</div>
+    </div>
+    <div class="kpi">
+      <div class="k-label">已完成（含历史）</div>
+      <div class="k-val" style="color:var(--green);" id="kSolved">0</div>
+      <div class="k-sub" id="kSolvedBreakdown">CLI解出 0 · 历史已解 0</div>
+    </div>
+    <div class="kpi">
+      <div class="k-label">整体完成率</div>
+      <div class="k-val" style="color:var(--accent);" id="kRate">0%</div>
+      <div class="k-sub" id="kCliRate">CLI 累计贡献 0 题</div>
+    </div>
+    <div class="kpi">
+      <div class="k-label">正在做 / 挂起</div>
+      <div class="k-val" style="color:var(--yellow);" id="kActive">0</div>
+      <div class="k-sub" id="kPausedSub">挂起 0 题</div>
+    </div>
+    <div class="kpi">
+      <div class="k-label">跳过 / 放弃</div>
+      <div class="k-val" style="color:var(--red);" id="kSkipGiveup">0</div>
+      <div class="k-sub" id="kSkipSub">自动跳过 0 · 主动放弃 0</div>
+    </div>
+    <div class="kpi">
+      <div class="k-label">累计投入耗时</div>
+      <div class="k-val mono" style="font-size:20px;" id="kTotalTime">0s</div>
+      <div class="k-sub" id="kAvgTime">CLI均耗时 N/A</div>
+    </div>
+  </div>
+
+  <!-- Breakdown by Category & Contest -->
+  <div class="two-col">
+    <div class="card" style="margin-bottom:0;">
+      <div class="card-head">
+        <h2>按题型分类统计</h2>
+        <span style="font-size:12px;color:var(--muted);">点击分类可筛选下方题单</span>
+      </div>
+      <div id="catList"></div>
+    </div>
+
+    <div class="card" style="margin-bottom:0;">
+      <div class="card-head">
+        <h2>按赛事统计</h2>
+        <input type="text" id="contestSearch" placeholder="搜索赛事名..." oninput="renderContests()" style="width:180px;" />
+      </div>
+      <div class="scroll-box">
+        <table>
+          <thead>
+            <tr>
+              <th>赛事</th>
+              <th>进度</th>
+              <th>CLI/历史</th>
+              <th>总耗时</th>
+            </tr>
+          </thead>
+          <tbody id="contestTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Challenges Table -->
+  <div class="card">
+    <div class="card-head">
+      <h2>比赛真题明细</h2>
+      <div class="filters">
+        <select id="fStatus" onchange="resetPageAndLoadChallenges()">
+          <option value="">全部状态</option>
+          <option value="in_progress">正在做</option>
+          <option value="paused">挂起</option>
+          <option value="todo">待做</option>
+          <option value="solved">已完成</option>
+          <option value="skipped">已跳过(错满5次)</option>
+          <option value="given_up">已放弃</option>
+        </select>
+        <select id="fCategory" onchange="resetPageAndLoadChallenges()">
+          <option value="">全部分类</option>
+          <option value="WEB">WEB</option>
+          <option value="MISC">MISC</option>
+          <option value="Crypto">Crypto</option>
+          <option value="Reverse">Reverse</option>
+          <option value="PWN">PWN</option>
+          <option value="IOT">IOT</option>
+          <option value="Forensics">Forensics</option>
+        </select>
+        <input type="text" id="fContest" placeholder="赛事筛选..." onchange="resetPageAndLoadChallenges()" style="width:150px;" />
+        <input type="text" id="fSearch" placeholder="题名或 ID..." onkeydown="if(event.key==='Enter')resetPageAndLoadChallenges()" style="width:170px;" />
+        <button onclick="resetPageAndLoadChallenges()">筛选</button>
+        <button onclick="clearFilters()">重置筛选</button>
+      </div>
+    </div>
+
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>状态</th>
+            <th>代理</th>
+            <th>分类</th>
+            <th>赛事</th>
+            <th>题目名称</th>
+            <th>错误次数</th>
+            <th>耗时</th>
+            <th>解出人数</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="chalTbody"></tbody>
+      </table>
+    </div>
+    <div class="pagination">
+      <span id="pageInfo">第 1 页</span>
+      <button class="sm" id="btnPrev" onclick="changePage(-1)">上一页</button>
+      <button class="sm" id="btnNext" onclick="changePage(1)">下一页</button>
+    </div>
+  </div>
+
+  <!-- Timeline & Recent Submissions -->
+  <div class="two-col">
+    <div class="card" style="margin-bottom:0;">
+      <div class="card-head">
+        <h2>最近操作流水</h2>
+      </div>
+      <div class="scroll-box" id="eventsBox"></div>
+    </div>
+
+    <div class="card" style="margin-bottom:0;">
+      <div class="card-head">
+        <h2>最近 Flag 提交记录</h2>
+      </div>
+      <div class="scroll-box">
+        <table>
+          <thead>
+            <tr>
+              <th>时间</th>
+              <th>题目</th>
+              <th>结果</th>
+              <th>平台返回</th>
+            </tr>
+          </thead>
+          <tbody id="attemptsTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Detail Modal -->
+<div class="modal-backdrop" id="detailModal" onclick="if(event.target===this)closeModal()">
+  <div class="modal">
+    <div class="card-head">
+      <h2 id="modalTitle">题目详情</h2>
+      <button class="sm" onclick="closeModal()">关闭</button>
+    </div>
+    <div id="modalBody"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let overviewData = null;
+let pageOffset = 0;
+const pageLimit = 30;
+let totalChallenges = 0;
+let liveState = {
+  activeItems: [],
+  fetchedAtMs: 0,
+  sceneExpiresAt: null,
+};
+
+function fmtDur(sec) {
+  if (sec === null || sec === undefined || Number.isNaN(sec)) return 'N/A';
+  const t = Math.max(0, Math.floor(sec));
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const s = t % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2,'0')}m ${String(s).padStart(2,'0')}s`;
+  if (m > 0) return `${m}m ${String(s).padStart(2,'0')}s`;
+  return `${s}s`;
+}
+
+function fmtTime(ts) {
+  if (!ts) return '-';
+  const d = new Date(ts * 1000);
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+function statusBadge(ch) {
+  if (ch.status === 'solved') {
+    if (ch.solve_source === 'cli') return '<span class="badge b-solved-cli">已完成 · CLI</span>';
+    return '<span class="badge b-solved-history">已完成 · 历史</span>';
+  }
+  const map = {
+    todo: ['b-todo', '待做'],
+    in_progress: ['b-in_progress', '正在做'],
+    paused: ['b-paused', '挂起'],
+    skipped: ['b-skipped', '已跳过'],
+    given_up: ['b-given_up', '已放弃'],
+  };
+  const [cls, txt] = map[ch.status] || ['b-todo', ch.status];
+  return `<span class="badge ${cls}">${txt}</span>`;
+}
+
+async function fetchOverview() {
+  const res = await fetch('/api/overview');
+  overviewData = await res.json();
+  liveState.fetchedAtMs = Date.now();
+  const s = overviewData.summary;
+
+  document.getElementById('subInfo').textContent =
+    `账号: ${overviewData.account_username || '未登录/未同步'} · 最近同步: ${fmtTime(overviewData.last_sync_at)} · 错误上限: ${overviewData.config.max_wrong_attempts}次 · 闲置挂起阈值: ${fmtDur(overviewData.config.idle_timeout_sec)}`;
+
+  const btnCookie = document.getElementById('btnCookie');
+  if (!overviewData.is_logged_in) {
+    btnCookie.className = 'danger';
+    btnCookie.textContent = '登录 Bugku（未登录）';
+    if (!loginCardDismissed && !loginCardAutoShown) {
+      loginCardAutoShown = true;
+      showLoginCard(false);
+    }
+  } else {
+    btnCookie.className = '';
+    btnCookie.textContent = `账号: ${overviewData.account_username}`;
+  }
+
+  // Sync banner
+  const ss = overviewData.sync_state || {};
+  const banner = document.getElementById('syncBanner');
+  if (ss.running) {
+    banner.classList.add('show');
+    document.getElementById('syncText').textContent = '正在从 ctf.bugku.com 同步比赛真题...';
+    document.getElementById('syncProgress').textContent = `第 ${ss.current_page}/${ss.total_pages || '?'} 页 · 已同步 ${ss.challenges_synced} 题`;
+    document.getElementById('btnSyncQuick').disabled = true;
+    document.getElementById('btnSyncFull').disabled = true;
+  } else {
+    banner.classList.remove('show');
+    document.getElementById('btnSyncQuick').disabled = false;
+    document.getElementById('btnSyncFull').disabled = false;
+    if (ss.last_error) {
+      banner.classList.add('show');
+      document.getElementById('syncText').textContent = `上次同步失败: ${ss.last_error}`;
+      document.getElementById('syncProgress').textContent = '';
+    }
+  }
+
+  // KPIs
+  document.getElementById('kTotal').textContent = s.total;
+  document.getElementById('kTodo').textContent = `待做 ${s.todo} · 挂起 ${s.paused}`;
+  document.getElementById('kSolved').textContent = s.solved;
+  document.getElementById('kSolvedBreakdown').textContent = `CLI解出 ${s.solved_cli} · 历史已解 ${s.solved_history}`;
+  document.getElementById('kRate').textContent = `${s.completion_rate}%`;
+  document.getElementById('kCliRate').textContent = `CLI 累计解出 ${s.solved_cli} 题`;
+  document.getElementById('kActive').textContent = s.in_progress;
+  document.getElementById('kPausedSub').textContent = `挂起 ${s.paused} 题`;
+  document.getElementById('kSkipGiveup').textContent = s.skipped + s.given_up;
+  document.getElementById('kSkipSub').textContent = `自动跳过 ${s.skipped} · 主动放弃 ${s.given_up}`;
+  document.getElementById('kTotalTime').textContent = s.total_time_human;
+  document.getElementById('kAvgTime').textContent = `CLI均耗时 ${s.avg_cli_solve_human}`;
+
+  // Current challenges live multi-worker panel
+  const curCard = document.getElementById('currentChalCard');
+  const curListEl = document.getElementById('curChalList');
+  const activeList = overviewData.current_challenges || [];
+  document.getElementById('curChalHeader').textContent = `当前正在做的题（并行 ${activeList.length} 题）`;
+  liveState.activeItems = activeList.map(c => ({ id: c.id, baseElapsed: c.elapsed_sec || 0 }));
+  if (activeList.length > 0) {
+    curCard.classList.add('active-border');
+    curListEl.innerHTML = activeList.map(c => `
+      <div class="active-row">
+        <div style="min-width:0;">
+          <div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+            <span class="worker-badge mono">${esc(c.worker_id || 'default')}</span>
+            <a href="javascript:void(0)" onclick="openDetail(${c.id})">#${c.id} ${esc(c.title)}</a>
+          </div>
+          <div class="live-meta">${esc(c.contest_name || '未知赛事')} · ${esc(c.category)} · 错误 ${c.wrong_attempts}/${c.max_wrong_attempts}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+          <div class="timer-pill-sm mono" id="live-timer-${c.id}">${fmtDur(c.elapsed_sec)}</div>
+          <button class="sm" onclick="pauseChal(${c.id})">暂停</button>
+        </div>
+      </div>
+    `).join('');
+  } else {
+    curCard.classList.remove('active-border');
+    curListEl.innerHTML = '<div class="live-meta">当前无进行中的题目 · 等待 AI 执行 <code>bugku.exe next --start --worker sub-1</code> 或 <code>bugku.exe claim --count 4</code></div>';
+  }
+
+  // Active scene live card
+  const sceneCard = document.getElementById('activeSceneCard');
+  if (overviewData.active_scene) {
+    const sc = overviewData.active_scene;
+    sceneCard.classList.add('scene-border');
+    liveState.sceneExpiresAt = sc.expires_at || null;
+    const ownerTag = sc.worker_id || sc.challenge_worker_id;
+    document.getElementById('sceneTitle').innerHTML =
+      `${ownerTag ? `<span class="worker-badge mono">${esc(ownerTag)}</span>` : ''}#${sc.challenge_id} ${esc(sc.challenge_title)}`;
+    const target = sc.target_url || sc.raw_info || '已启动（查看详情页获取地址）';
+    document.getElementById('sceneTarget').innerHTML = sc.target_url && sc.target_url.startsWith('http')
+      ? `<a href="${esc(sc.target_url)}" target="_blank">${esc(sc.target_url)}</a>`
+      : esc(target);
+    const cd = document.getElementById('sceneCountdown');
+    if (sc.expires_at) {
+      cd.style.display = 'inline-block';
+      cd.textContent = fmtDur(sc.expires_at - Date.now() / 1000);
+    } else {
+      cd.style.display = 'none';
+    }
+    document.getElementById('btnStopScene').style.display = 'inline-block';
+  } else {
+    sceneCard.classList.remove('scene-border');
+    liveState.sceneExpiresAt = null;
+    document.getElementById('sceneTitle').textContent = '当前无运行中靶机';
+    document.getElementById('sceneTarget').textContent = '全局最多同时运行 1 个靶机（无靶机题可无限并行）';
+    document.getElementById('sceneCountdown').style.display = 'none';
+    document.getElementById('btnStopScene').style.display = 'none';
+  }
+
+  renderCategories();
+  renderContests();
+}
+
+function renderCategories() {
+  const el = document.getElementById('catList');
+  const rows = (overviewData && overviewData.by_category) || [];
+  if (!rows.length) {
+    el.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:12px 0;">暂无数据，请先点击右上角同步题库。</div>';
+    return;
+  }
+  el.innerHTML = rows.map(r => `
+    <div class="cat-row" style="cursor:pointer;" onclick="filterByCategory('${esc(r.category)}')">
+      <div><strong>${esc(r.category)}</strong></div>
+      <div>
+        <div class="bar-bg"><div class="bar-fill" style="width:${r.completion_rate}%"></div></div>
+        <div style="font-size:11px;color:var(--muted);margin-top:2px;">CLI ${r.solved_cli} · 历史 ${r.solved_history} · 均耗时 ${esc(r.avg_cli_solve_human)}</div>
+      </div>
+      <div class="mono" style="text-align:right;">${r.solved}/${r.total} (${r.completion_rate}%)</div>
+      <div class="mono" style="text-align:right;color:var(--muted);">${esc(r.total_time_human)}</div>
+    </div>
+  `).join('');
+}
+
+function renderContests() {
+  const q = (document.getElementById('contestSearch').value || '').trim().toLowerCase();
+  const rows = ((overviewData && overviewData.by_contest) || [])
+    .filter(r => !q || r.contest_name.toLowerCase().includes(q));
+  const tb = document.getElementById('contestTbody');
+  if (!rows.length) {
+    tb.innerHTML = '<tr><td colspan="4" style="color:var(--muted);">暂无匹配赛事</td></tr>';
+    return;
+  }
+  tb.innerHTML = rows.slice(0, 120).map(r => `
+    <tr style="cursor:pointer;" onclick="filterByContest('${esc(r.contest_name)}')">
+      <td><strong>${esc(r.contest_name)}</strong></td>
+      <td class="mono">${r.solved}/${r.total} (${r.completion_rate}%)</td>
+      <td class="mono">${r.solved_cli} / ${r.solved_history}</td>
+      <td class="mono" style="color:var(--muted);">${esc(r.total_time_human)}</td>
+    </tr>
+  `).join('');
+}
+
+async function fetchChallenges() {
+  const params = new URLSearchParams();
+  params.set('limit', String(pageLimit));
+  params.set('offset', String(pageOffset));
+  const st = document.getElementById('fStatus').value;
+  const cat = document.getElementById('fCategory').value;
+  const contest = document.getElementById('fContest').value.trim();
+  const search = document.getElementById('fSearch').value.trim();
+  if (st) params.set('status', st);
+  if (cat) params.set('category', cat);
+  if (contest) params.set('contest', contest);
+  if (search) params.set('search', search);
+
+  const res = await fetch('/api/challenges?' + params.toString());
+  const data = await res.json();
+  totalChallenges = data.total;
+  const tb = document.getElementById('chalTbody');
+  if (!data.items.length) {
+    tb.innerHTML = '<tr><td colspan="10" style="color:var(--muted);text-align:center;padding:20px;">无匹配题目</td></tr>';
+  } else {
+    tb.innerHTML = data.items.map(ch => `
+      <tr>
+        <td class="mono">#${ch.id}</td>
+        <td>${statusBadge(ch)}</td>
+        <td>${ch.worker_id ? `<span class="worker-badge mono">${esc(ch.worker_id)}</span>` : '<span style="color:var(--muted);">-</span>'}</td>
+        <td>${esc(ch.category)}</td>
+        <td>${esc(ch.contest_name || '-')}</td>
+        <td>
+          <a href="javascript:void(0)" onclick="openDetail(${ch.id})"><strong>${esc(ch.title)}</strong></a>
+          <a href="${esc(ch.url)}" target="_blank" style="margin-left:6px;font-size:11px;color:var(--muted);">↗</a>
+        </td>
+        <td class="mono">${ch.wrong_attempts}/${ch.max_wrong_attempts}</td>
+        <td class="mono">${esc(ch.elapsed_human)}</td>
+        <td class="mono">${ch.solves_count}</td>
+        <td>
+          ${(ch.status === 'skipped' || ch.status === 'given_up' || ch.status === 'paused')
+            ? `<button class="sm" onclick="resetChal(${ch.id})">重置</button>` : ''}
+          ${ch.status === 'in_progress'
+            ? `<button class="sm" onclick="pauseChal(${ch.id})">暂停</button>` : ''}
+        </td>
+      </tr>
+    `).join('');
+  }
+  const curPage = Math.floor(pageOffset / pageLimit) + 1;
+  const totalPages = Math.max(1, Math.ceil(totalChallenges / pageLimit));
+  document.getElementById('pageInfo').textContent = `第 ${curPage}/${totalPages} 页 · 共 ${totalChallenges} 题`;
+  document.getElementById('btnPrev').disabled = pageOffset <= 0;
+  document.getElementById('btnNext').disabled = pageOffset + pageLimit >= totalChallenges;
+}
+
+async function fetchEvents() {
+  const res = await fetch('/api/events?limit=50');
+  const data = await res.json();
+  const box = document.getElementById('eventsBox');
+  if (!data.events.length) {
+    box.innerHTML = '<div style="color:var(--muted);font-size:13px;">暂无操作记录</div>';
+  } else {
+    box.innerHTML = data.events.map(e => `
+      <div class="event-item">
+        <span class="event-time mono">${fmtTime(e.created_at)}</span>
+        <span class="event-type mono">${esc(e.event_type)}</span>
+        <span>${esc(e.message)}</span>
+      </div>
+    `).join('');
+  }
+
+  const atb = document.getElementById('attemptsTbody');
+  if (!data.attempts.length) {
+    atb.innerHTML = '<tr><td colspan="4" style="color:var(--muted);">暂无提交记录</td></tr>';
+  } else {
+    atb.innerHTML = data.attempts.map(a => `
+      <tr>
+        <td class="mono" style="color:var(--muted);white-space:nowrap;">${fmtTime(a.created_at)}</td>
+        <td>#${a.challenge_id} ${esc(a.challenge_title || '')}</td>
+        <td>${a.is_correct ? '<span class="badge b-solved-cli">正确</span>' : '<span class="badge b-skipped">错误</span>'}</td>
+        <td>${esc(a.message || '-')}</td>
+      </tr>
+    `).join('');
+  }
+}
+
+function filterByCategory(cat) {
+  document.getElementById('fCategory').value = cat;
+  resetPageAndLoadChallenges();
+}
+
+function filterByContest(contest) {
+  document.getElementById('fContest').value = contest;
+  resetPageAndLoadChallenges();
+}
+
+function clearFilters() {
+  document.getElementById('fStatus').value = '';
+  document.getElementById('fCategory').value = '';
+  document.getElementById('fContest').value = '';
+  document.getElementById('fSearch').value = '';
+  resetPageAndLoadChallenges();
+}
+
+function resetPageAndLoadChallenges() {
+  pageOffset = 0;
+  fetchChallenges();
+}
+
+function changePage(dir) {
+  pageOffset = Math.max(0, pageOffset + dir * pageLimit);
+  fetchChallenges();
+}
+
+async function triggerSync(pages) {
+  const res = await fetch('/api/actions/sync', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ pages, sync_solved: true }),
+  });
+  const data = await res.json();
+  showToast(data.message || '已触发同步');
+  await fetchOverview();
+}
+
+async function resetChal(id) {
+  const res = await fetch(`/api/actions/reset/${id}`, { method: 'POST' });
+  if (!res.ok) {
+    const err = await res.json();
+    showToast('重置失败: ' + (err.detail || res.status));
+    return;
+  }
+  showToast(`题目 #${id} 已重置为待做`);
+  await refreshAll();
+}
+
+async function pauseChal(id) {
+  const res = await fetch(`/api/actions/pause/${id}`, { method: 'POST' });
+  if (!res.ok) {
+    const err = await res.json();
+    showToast('暂停失败: ' + (err.detail || res.status));
+    return;
+  }
+  showToast(`题目 #${id} 已暂停计时`);
+  await refreshAll();
+}
+
+async function pauseCurrent() {
+  if (liveState.curChalId) await pauseChal(liveState.curChalId);
+}
+
+async function stopScene() {
+  const res = await fetch('/api/actions/env/stop', { method: 'POST' });
+  const data = await res.json();
+  showToast(data.message || '已发送关闭靶机指令');
+  await refreshAll();
+}
+
+async function openDetail(id) {
+  const res = await fetch(`/api/challenges/${id}`);
+  if (!res.ok) return;
+  const ch = await res.json();
+  document.getElementById('modalTitle').textContent = `#${ch.id} ${ch.title}`;
+  const attemptsHtml = (ch.attempts || []).length
+    ? ch.attempts.map(a => `<li><span class="mono">${fmtTime(a.created_at)}</span> · ${a.is_correct ? '✅' : '❌'} <code>${esc(a.flag_submitted)}</code> — ${esc(a.message || '')}</li>`).join('')
+    : '<li style="color:var(--muted);">暂无提交记录</li>';
+  document.getElementById('modalBody').innerHTML = `
+    <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:10px;font-size:13px;">
+      ${statusBadge(ch)}
+      <span>赛事: <strong>${esc(ch.contest_name || '-')}</strong></span>
+      <span>分类: <strong>${esc(ch.category)}</strong></span>
+      <span>耗时: <strong class="mono">${esc(ch.elapsed_human)}</strong></span>
+      <span>错误: <strong class="mono">${ch.wrong_attempts}/${ch.max_wrong_attempts}</strong></span>
+      <a href="${esc(ch.url)}" target="_blank">打开 Bugku 原页面 ↗</a>
+    </div>
+    ${ch.skip_reason ? `<div style="color:var(--red);font-size:13px;margin-bottom:8px;">跳过/放弃原因: ${esc(ch.skip_reason)}</div>` : ''}
+    ${ch.workspace_path ? `<div style="font-size:12px;color:var(--muted);margin-bottom:8px;">工作目录: <span class="mono">${esc(ch.workspace_path)}</span></div>` : ''}
+    ${ch.hint ? `<div style="font-size:13px;margin-bottom:8px;"><strong>提示:</strong> ${esc(ch.hint)}</div>` : ''}
+    <div style="font-size:13px;margin-bottom:4px;"><strong>题目描述</strong></div>
+    <pre>${esc(ch.description || '(尚未拉取题面详情，执行 bugku show 或 bugku start 后展示)')}</pre>
+    <div style="font-size:13px;margin:12px 0 4px;"><strong>提交记录</strong></div>
+    <ul style="margin:0;padding-left:18px;font-size:12.5px;">${attemptsHtml}</ul>
+  `;
+  document.getElementById('detailModal').classList.add('open');
+}
+
+function closeModal() {
+  document.getElementById('detailModal').classList.remove('open');
+}
+
+let currentCaptchaId = null;
+let loginCardAutoShown = false;
+let loginCardDismissed = false;
+
+function showLoginCard(forceFocus = true) {
+  const card = document.getElementById('loginCard');
+  card.style.display = 'block';
+  loginCardDismissed = false;
+  if (!currentCaptchaId) {
+    loadCaptcha();
+  }
+  if (forceFocus) {
+    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    const u = document.getElementById('loginUser');
+    if (u) u.focus();
+  }
+}
+
+function hideLoginCard() {
+  document.getElementById('loginCard').style.display = 'none';
+  loginCardDismissed = true;
+}
+
+function openCookieModal() {
+  const card = document.getElementById('loginCard');
+  if (card.style.display === 'block') {
+    loadCaptcha();
+    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } else {
+    document.getElementById('cookieStatusMsg').textContent = '';
+    switchAuthTab('pass');
+    showLoginCard(true);
+    loadCaptcha();
+  }
+}
+
+function switchAuthTab(tab) {
+  const isPass = tab === 'pass';
+  document.getElementById('authTabPass').style.display = isPass ? 'block' : 'none';
+  document.getElementById('authTabCookie').style.display = isPass ? 'none' : 'block';
+  document.getElementById('tabBtnPass').className = isPass ? 'primary sm' : 'sm';
+  document.getElementById('tabBtnCookie').className = isPass ? 'sm' : 'primary sm';
+}
+
+async function loadCaptcha() {
+  const img = document.getElementById('captchaImg');
+  const msgEl = document.getElementById('cookieStatusMsg');
+  img.alt = '加载中...';
+  try {
+    const res = await fetch('/api/auth/captcha?_=' + Date.now());
+    const data = await res.json();
+    if (!res.ok) {
+      msgEl.style.color = 'var(--red)';
+      msgEl.textContent = '获取验证码失败: ' + (data.detail || res.status);
+      return;
+    }
+    currentCaptchaId = data.captcha_id;
+    img.src = data.image_data_url;
+    document.getElementById('loginVcode').value = '';
+  } catch (e) {
+    msgEl.style.color = 'var(--red)';
+    msgEl.textContent = '获取验证码失败: ' + e;
+  }
+}
+
+async function submitPasswordLogin() {
+  const username = (document.getElementById('loginUser').value || '').trim();
+  const password = document.getElementById('loginPass').value || '';
+  const vcode = (document.getElementById('loginVcode').value || '').trim();
+  const msgEl = document.getElementById('cookieStatusMsg');
+  if (!username || !password || !vcode) {
+    msgEl.style.color = 'var(--red)';
+    msgEl.textContent = '请完整填写账号、密码和验证码';
+    return;
+  }
+  if (!currentCaptchaId) {
+    msgEl.style.color = 'var(--yellow)';
+    msgEl.textContent = '验证码尚未加载完成，已自动刷新，请重新输入新验证码';
+    await loadCaptcha();
+    return;
+  }
+  const btn = document.getElementById('btnPassLogin');
+  btn.disabled = true;
+  msgEl.style.color = 'var(--muted)';
+  msgEl.textContent = '正在向 ctf.bugku.com 登录并同步已解题目...';
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        username,
+        password,
+        vcode,
+        captcha_id: currentCaptchaId,
+        autologin: true,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      msgEl.style.color = 'var(--red)';
+      msgEl.textContent = data.detail || '登录失败';
+      await loadCaptcha();
+      return;
+    }
+    if (data.authenticated) {
+      const synced = data.remote_solved_marked !== undefined ? `（已同步账号已解 ${data.remote_solved_marked} 题）` : '';
+      msgEl.style.color = 'var(--green)';
+      msgEl.textContent = `登录成功！用户: ${data.username || username} ${synced}`;
+      document.getElementById('loginPass').value = '';
+      document.getElementById('loginVcode').value = '';
+      currentCaptchaId = null;
+      showToast(`Bugku 登录成功！${synced}`);
+      await refreshAll();
+      setTimeout(() => hideLoginCard(), 1500);
+    } else {
+      msgEl.style.color = 'var(--yellow)';
+      msgEl.textContent = data.message || '账号、密码或验证码错误';
+      await loadCaptcha();
+    }
+  } catch (e) {
+    msgEl.style.color = 'var(--red)';
+    msgEl.textContent = '登录请求异常: ' + e;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function logoutLocal() {
+  await fetch('/api/auth/logout', { method: 'POST' });
+  showToast('已清除本地登录凭据');
+  await refreshAll();
+  document.getElementById('cookieStatusMsg').style.color = 'var(--muted)';
+  document.getElementById('cookieStatusMsg').textContent = '已清除本地登录态';
+}
+
+async function checkAuthStatus() {
+  const msgEl = document.getElementById('cookieStatusMsg');
+  msgEl.style.color = 'var(--muted)';
+  msgEl.textContent = '正在校验...';
+  try {
+    const res = await fetch('/api/auth/status');
+    const data = await res.json();
+    if (data.authenticated) {
+      msgEl.style.color = 'var(--green)';
+      msgEl.textContent = `登录有效 · 用户: ${data.username || '已登录'}`;
+    } else {
+      msgEl.style.color = 'var(--red)';
+      msgEl.textContent = `未登录: ${data.message || '登录态无效或已过期'}`;
+    }
+  } catch (e) {
+    msgEl.style.color = 'var(--red)';
+    msgEl.textContent = '请求失败: ' + e;
+  }
+}
+
+async function saveCookie() {
+  const raw = (document.getElementById('cookieInput').value || '').trim();
+  const msgEl = document.getElementById('cookieStatusMsg');
+  if (!raw) {
+    msgEl.style.color = 'var(--red)';
+    msgEl.textContent = '请先粘贴 Cookie 字符串';
+    return;
+  }
+  const btn = document.getElementById('btnSaveCookie');
+  btn.disabled = true;
+  msgEl.style.color = 'var(--muted)';
+  msgEl.textContent = '正在保存并校验登录态...';
+  try {
+    const res = await fetch('/api/auth/cookie', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ cookie: raw }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      msgEl.style.color = 'var(--red)';
+      msgEl.textContent = '保存失败: ' + (data.detail || res.status);
+      return;
+    }
+    if (data.authenticated) {
+      msgEl.style.color = 'var(--green)';
+      msgEl.textContent = `登录成功！用户: ${data.username || '已登录'}`;
+      showToast('Cookie 校验成功！');
+      document.getElementById('cookieInput').value = '';
+      await refreshAll();
+      setTimeout(() => hideLoginCard(), 1200);
+    } else {
+      msgEl.style.color = 'var(--yellow)';
+      msgEl.textContent = `已保存但校验未通过: ${data.message || '请检查 Cookie 是否完整或改用账号密码登录'}`;
+    }
+  } catch (e) {
+    msgEl.style.color = 'var(--red)';
+    msgEl.textContent = '请求失败: ' + e;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function copyAgentPrompt() {
+  const dir = (overviewData && overviewData.root_dir) || '.';
+  const prompt = `请你进入目录 ${dir} ，先阅读其中的 AGENTS.md，然后作为主协调器启动【4 个并行子代理】同时刷 Bugku 比赛真题（使用目录里的 .\\bugku.exe）：
+
+并行分工（防止撞题、防止靶机冲突）：
+- 子代理 sub-scene（1 个）：负责动态靶机题，循环执行 .\\bugku.exe next --start --worker sub-scene --category WEB（或 PWN）
+- 子代理 sub-1 / sub-2 / sub-3（3 个并行）：负责离线无靶机题，各自独立循环执行 .\\bugku.exe next --start --worker <自己的名字> --offline-only（覆盖 Crypto/MISC/Reverse/Forensics，零靶机冲突！）
+
+每个子代理独立循环：
+1. 调用 .\\bugku.exe next --start --worker <worker名>（离线子代理加 --offline-only）原子领取一道不重复的题（自动建目录、下附件、计时）；
+2. 仅在返回的 workspace_path 内解题，不要修改其他子代理的目录；
+3. 解出后执行 .\\bugku.exe submit <题目ID> "<flag>" 提交；错满 5 次会自动跳过，或确认解不出时执行 .\\bugku.exe giveup <题目ID> --reason "原因"，然后立刻领取下一题继续！`;
+  try {
+    await navigator.clipboard.writeText(prompt);
+    showToast('已复制多线程并行子代理提示词（适用 Codex / Claude Code / Gemini / Cursor / Antigravity 等）！');
+  } catch {
+    window.prompt('复制以下内容直接发给任意 AI Agent：', prompt);
+  }
+}
+
+async function refreshAll() {
+  try {
+    await Promise.all([fetchOverview(), fetchChallenges(), fetchEvents()]);
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+// Tick live timers every second for ALL parallel active challenges
+setInterval(() => {
+  const dt = (Date.now() - liveState.fetchedAtMs) / 1000;
+  for (const item of (liveState.activeItems || [])) {
+    const el = document.getElementById(`live-timer-${item.id}`);
+    if (el) el.textContent = fmtDur(item.baseElapsed + dt);
+  }
+  if (liveState.sceneExpiresAt) {
+    const rem = liveState.sceneExpiresAt - Date.now() / 1000;
+    document.getElementById('sceneCountdown').textContent = rem > 0 ? fmtDur(rem) : '已到期';
+  }
+}, 1000);
+
+// Auto poll every 5s
+setInterval(() => {
+  if (document.getElementById('autoRefresh').checked) {
+    refreshAll();
+  }
+}, 5000);
+
+refreshAll();
+</script>
+</body>
+</html>

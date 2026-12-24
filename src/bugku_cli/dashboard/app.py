@@ -1,0 +1,287 @@
+"""FastAPI backend for the local Bugku progress dashboard."""
+
+from __future__ import annotations
+
+import base64
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
+
+from ..bugku_client import BugkuError
+from ..config import AppConfig
+from ..service import BugkuService
+
+
+def _resolve_static_dir() -> Path:
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidate = Path(meipass) / "bugku_cli" / "dashboard" / "static"
+        if candidate.exists():
+            return candidate
+    return Path(__file__).resolve().parent / "static"
+
+
+STATIC_DIR = _resolve_static_dir()
+
+
+class SyncRequest(BaseModel):
+    pages: int | None = None
+    category: str | None = None
+    tag_id: int | None = None
+    sync_solved: bool = True
+
+
+class CookieRequest(BaseModel):
+    cookie: str
+
+
+class PasswordLoginRequest(BaseModel):
+    username: str
+    password: str
+    vcode: str
+    captcha_id: str
+    autologin: bool = True
+
+
+def create_app(config: AppConfig | None = None) -> FastAPI:
+    cfg = config or AppConfig.load()
+    app = FastAPI(title="Bugku 比赛真题自动刷题进度面板", version="0.1.0")
+
+    sync_lock = threading.Lock()
+    captcha_store: dict[str, dict[str, Any]] = {}
+    sync_state: dict[str, Any] = {
+        "running": False,
+        "current_page": 0,
+        "total_pages": 0,
+        "challenges_synced": 0,
+        "last_error": None,
+        "last_result": None,
+        "started_at": None,
+        "finished_at": None,
+    }
+
+    def get_svc() -> BugkuService:
+        return BugkuService(cfg)
+
+    @app.get("/", response_class=HTMLResponse)
+    def index() -> HTMLResponse:
+        html_path = STATIC_DIR / "index.html"
+        return HTMLResponse(
+            html_path.read_text(encoding="utf-8"),
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )
+
+    @app.get("/api/overview")
+    def api_overview() -> dict[str, Any]:
+        svc = get_svc()
+        try:
+            stats = svc.get_stats()
+            stats["sync_state"] = dict(sync_state)
+            stats["root_dir"] = str(cfg.root_dir)
+            stats["is_logged_in"] = bool(stats.get("account_username"))
+            return stats
+        finally:
+            svc.close()
+
+    @app.get("/api/auth/status")
+    def api_auth_status() -> dict[str, Any]:
+        svc = get_svc()
+        try:
+            return svc.auth_status()
+        finally:
+            svc.close()
+
+    @app.get("/api/auth/captcha")
+    def api_auth_captcha() -> dict[str, Any]:
+        # Prune expired captcha sessions (>10 min)
+        now = time.time()
+        for cid in [k for k, v in captcha_store.items() if now - v["created_at"] > 600]:
+            captcha_store.pop(cid, None)
+        svc = get_svc()
+        try:
+            png_bytes, ctype, cookies = svc.fetch_login_captcha()
+            captcha_id = uuid.uuid4().hex
+            captcha_store[captcha_id] = {"cookies": cookies, "created_at": now}
+            b64 = base64.b64encode(png_bytes).decode("ascii")
+            return {
+                "captcha_id": captcha_id,
+                "image_data_url": f"data:{ctype};base64,{b64}",
+            }
+        except BugkuError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        finally:
+            svc.close()
+
+    @app.post("/api/auth/login")
+    def api_auth_login(req: PasswordLoginRequest) -> dict[str, Any]:
+        entry = captcha_store.pop(req.captcha_id, None)
+        if not entry:
+            raise HTTPException(status_code=400, detail="验证码会话已过期，请点击验证码图片刷新后重试。")
+        svc = get_svc()
+        try:
+            return svc.login_with_password(
+                username=req.username,
+                password=req.password,
+                vcode=req.vcode,
+                session_cookies=entry["cookies"],
+                autologin=req.autologin,
+            )
+        except BugkuError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            svc.close()
+
+    @app.post("/api/auth/logout")
+    def api_auth_logout() -> dict[str, Any]:
+        svc = get_svc()
+        try:
+            return svc.logout_local()
+        finally:
+            svc.close()
+
+    @app.post("/api/auth/cookie")
+    def api_set_cookie(req: CookieRequest) -> dict[str, Any]:
+        svc = get_svc()
+        try:
+            res = svc.set_cookie(req.cookie)
+            return res
+        except BugkuError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            svc.close()
+
+    @app.get("/api/challenges")
+    def api_challenges(
+        contest: str | None = Query(None),
+        category: str | None = Query(None),
+        status: str | None = Query(None),
+        solve_source: str | None = Query(None),
+        search: str | None = Query(None),
+        limit: int = Query(50, ge=1, le=500),
+        offset: int = Query(0, ge=0),
+    ) -> dict[str, Any]:
+        svc = get_svc()
+        try:
+            return svc.list_challenges(
+                contest=contest,
+                category=category,
+                status=status,
+                solve_source=solve_source,
+                search=search,
+                limit=limit,
+                offset=offset,
+            )
+        finally:
+            svc.close()
+
+    @app.get("/api/challenges/{challenge_id}")
+    def api_challenge_detail(challenge_id: int) -> dict[str, Any]:
+        svc = get_svc()
+        try:
+            ch = svc.db.get_challenge(challenge_id)
+            if not ch:
+                raise HTTPException(status_code=404, detail="题目不存在")
+            data = svc._serialize_challenge(ch)
+            data["attempts"] = svc.db.list_attempts(challenge_id=challenge_id, limit=20)
+            data["events"] = svc.db.list_events(challenge_id=challenge_id, limit=30)
+            return data
+        finally:
+            svc.close()
+
+    @app.get("/api/events")
+    def api_events(limit: int = Query(60, ge=1, le=200)) -> dict[str, Any]:
+        svc = get_svc()
+        try:
+            return {
+                "events": svc.db.list_events(limit=limit),
+                "attempts": svc.db.list_attempts(limit=min(limit, 50)),
+            }
+        finally:
+            svc.close()
+
+    @app.post("/api/actions/reset/{challenge_id}")
+    def api_reset_challenge(challenge_id: int) -> dict[str, Any]:
+        svc = get_svc()
+        try:
+            return svc.reset_challenge(challenge_id)
+        except BugkuError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            svc.close()
+
+    @app.post("/api/actions/pause/{challenge_id}")
+    def api_pause_challenge(challenge_id: int) -> dict[str, Any]:
+        svc = get_svc()
+        try:
+            return svc.pause_challenge(challenge_id)
+        except BugkuError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            svc.close()
+
+    @app.post("/api/actions/env/stop")
+    def api_stop_env() -> dict[str, Any]:
+        svc = get_svc()
+        try:
+            return svc.env_stop()
+        except BugkuError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            svc.close()
+
+    @app.post("/api/actions/sync")
+    def api_sync(req: SyncRequest) -> dict[str, Any]:
+        if sync_state["running"]:
+            return {"started": False, "message": "同步任务已在运行中", "sync_state": dict(sync_state)}
+
+        def _worker() -> None:
+            with sync_lock:
+                sync_state.update(
+                    {
+                        "running": True,
+                        "current_page": 0,
+                        "total_pages": 0,
+                        "challenges_synced": 0,
+                        "last_error": None,
+                        "started_at": time.time(),
+                        "finished_at": None,
+                    }
+                )
+            svc = get_svc()
+            try:
+                def _cb(p: int, total: int, cnt: int) -> None:
+                    sync_state["current_page"] = p
+                    sync_state["total_pages"] = total
+                    sync_state["challenges_synced"] = cnt
+
+                res = svc.sync_challenges(
+                    max_pages=req.pages,
+                    category=req.category,
+                    tag_id=req.tag_id,
+                    sync_solved=req.sync_solved,
+                    progress_cb=_cb,
+                )
+                sync_state["last_result"] = res
+            except Exception as exc:
+                sync_state["last_error"] = str(exc)
+            finally:
+                sync_state["running"] = False
+                sync_state["finished_at"] = time.time()
+                svc.close()
+
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+        return {"started": True, "message": "已启动后台题库同步", "sync_state": dict(sync_state)}
+
+    @app.get("/api/sync-status")
+    def api_sync_status() -> dict[str, Any]:
+        return dict(sync_state)
+
+    return app

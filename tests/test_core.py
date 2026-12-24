@@ -1,0 +1,517 @@
+"""Unit and integration tests for bugku-cli."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from bugku_cli.bugku_client import (
+    ChallengeDetail,
+    SceneInfo,
+    parse_challenge_detail_html,
+    parse_challenge_list_html,
+    parse_cookie_header,
+)
+from bugku_cli.config import AppConfig
+from bugku_cli.dashboard.app import create_app
+from bugku_cli.service import BugkuService, SceneBusyError
+
+
+SAMPLE_LIST_HTML = """
+<html><body>
+<ul class="nav">
+  <li><a class="nav-link" href="/challenges/index/gid/2/tag/102.html">SusCTF</a></li>
+  <li><a class="nav-link" href="/challenges/index/gid/2/tag/98.html">HackINI</a></li>
+</ul>
+<div class="row challenge-hover gallery-container">
+  <div class="col-sm-3">
+    <a href="/challenges/detail/id/205.html">
+      <div class="card overflow-hidden">
+        <div class="card-body">
+          <h6 class="card-title" title="Caesar cipher">Caesar cipher</h6>
+          <div class="row text-center">
+            <div class="col-4 text-info"><h4>0</h4><small>金币</small></div>
+            <div class="col-4 text-success"><h4>10</h4><small>分数</small></div>
+            <div class="col-4 text-warning"><h4>6503</h4><small>解决</small></div>
+          </div>
+          <footer><small>[SusCTF-2017] [Crypto]</small></footer>
+        </div>
+      </div>
+    </a>
+  </div>
+  <div class="col-sm-3">
+    <a href="/challenges/detail/id/403.html">
+      <div class="card overflow-hidden">
+        <div class="ribbon">已解决</div>
+        <div class="card-body">
+          <h6 class="card-title" title="Inspect Me">Inspect Me</h6>
+          <div class="row text-center">
+            <div class="col-4 text-info"><h4>0</h4><small>金币</small></div>
+            <div class="col-4 text-success"><h4>50</h4><small>分数</small></div>
+            <div class="col-4 text-warning"><h4>9693</h4><small>解决</small></div>
+          </div>
+          <footer><small>[HackINI-2021] [WEB]</small></footer>
+        </div>
+      </div>
+    </a>
+  </div>
+</div>
+<ul class="pagination">
+  <li class="page-item active"><span class="page-link">1</span></li>
+  <li class="page-item"><a class="page-link" href="/challenges/index/gid/2.html?page=130">130</a></li>
+</ul>
+</body></html>
+"""
+
+SAMPLE_DETAIL_HTML = """
+<html>
+<head><title>Inspect Me - Bugku CTF平台</title></head>
+<body>
+<div class="card-body">
+  <span class="text-success">分数: <span class="font-size-20">50</span></span>
+  <span class="text-warning">金币: <span class="font-size-20">0</span></span>
+  <div class="m-b-20">
+    <span class="text-muted m-r-5">所属赛事:</span>
+    <a href="/challenges/index/gid/2/tag/98.html">HackINI</a>
+    <a href="/challenges/index/gid/2/tag/99.html">2021</a>
+  </div>
+  <div class="m-b-20"><span class="text-muted m-r-5">题目作者:</span><span>Alice</span></div>
+  <div class="m-b-20"><span class="text-muted m-r-5">解　　决:</span><span>9693</span></div>
+  <div class="m-b-20"><span class="text-muted m-r-5">提　　示:</span><span>View source</span></div>
+  <div class="m-b-20"><span class="text-muted m-r-5">描　　述:</span><div><p>Inspect me plz</p></div></div>
+  <div class="m-b-20">
+    <span class="text-muted m-r-5">其　　他:</span>
+    <a href="/attachment/download/file/403.html">下载</a>
+  </div>
+  <div class="scene-box">
+    <p>靶机地址: <a href="http://114.67.175.224:12345">http://114.67.175.224:12345</a></p>
+    <span id="countDown">00:59:00</span>
+    <button id="delScene">销毁场景</button>
+  </div>
+  <form id="flagForm"><input name="flag" id="flag" /><input type="hidden" name="id" value="403" /></form>
+</div>
+<script>
+let create_time = 1700000000;
+let end_time = 1700003600;
+</script>
+</body></html>
+"""
+
+
+class FakeBugkuClient:
+    """In-memory mock client for deterministic service & guardrail testing."""
+
+    def __init__(self) -> None:
+        self.active_scenes: dict[int, SceneInfo] = {}
+        self.deleted_scenes: list[int] = []
+        self.submit_calls: list[tuple[int, str]] = []
+        self.correct_flags: dict[int, str] = {101: "flag{correct_101}", 102: "flag{correct_102}"}
+        self.details: dict[int, ChallengeDetail] = {
+            101: ChallengeDetail(
+                id=101,
+                title="Web Warmup",
+                contest_name="CISCN-2024",
+                contest_tag_id=131,
+                category="WEB",
+                author="tester",
+                score=100,
+                coin=0,
+                solves_count=500,
+                hint="check robots.txt",
+                description="Find the flag on the web server.",
+                has_scene=True,
+                attachment_url="https://ctf.bugku.com/attachment/download/file/101.html",
+                extra_links=[],
+                remote_solved=False,
+                scene=None,
+            ),
+            102: ChallengeDetail(
+                id=102,
+                title="Pwn Easy",
+                contest_name="CISCN-2024",
+                contest_tag_id=131,
+                category="PWN",
+                author="tester",
+                score=200,
+                coin=0,
+                solves_count=200,
+                hint="",
+                description="Overflow me.",
+                has_scene=True,
+                attachment_url=None,
+                extra_links=[],
+                remote_solved=False,
+                scene=None,
+            ),
+        }
+
+    def close(self) -> None:
+        pass
+
+    def fetch_challenge_detail(self, challenge_id: int) -> ChallengeDetail:
+        base = self.details[challenge_id]
+        scene = self.active_scenes.get(challenge_id)
+        return ChallengeDetail(
+            **{**base.__dict__, "scene": scene}
+        )
+
+    def create_scene(self, challenge_id: int) -> dict[str, Any]:
+        now = time.time()
+        self.active_scenes[challenge_id] = SceneInfo(
+            active=True,
+            challenge_id=challenge_id,
+            target_url=f"http://10.0.0.1:{10000 + challenge_id}",
+            raw_info=f"http://10.0.0.1:{10000 + challenge_id}",
+            started_at=now,
+            expires_at=now + 3600,
+        )
+        return {"code": 1, "msg": "场景启动成功"}
+
+    def delete_scene(self, challenge_id: int) -> dict[str, Any]:
+        self.deleted_scenes.append(challenge_id)
+        self.active_scenes.pop(challenge_id, None)
+        return {"code": 1, "msg": "场景已删除"}
+
+    def delay_scene(self, challenge_id: int, seconds: int = 3600) -> dict[str, Any]:
+        new_end = time.time() + seconds
+        if challenge_id in self.active_scenes:
+            self.active_scenes[challenge_id].expires_at = new_end
+        return {"code": 1, "msg": "续时成功", "data": {"end_time": new_end}}
+
+    def submit_flag(self, challenge_id: int, flag: str) -> dict[str, Any]:
+        self.submit_calls.append((challenge_id, flag))
+        if self.correct_flags.get(challenge_id) == flag:
+            return {"code": 1, "msg": "恭喜您，回答正确！", "url": "/challenges/index/gid/2.html"}
+        return {"code": 0, "msg": "flag错误"}
+
+    def download_attachment(self, url: str, dest_dir: Path) -> Path:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        out = dest_dir / "challenge.zip"
+        out.write_bytes(b"PK\x03\x04dummy")
+        return out
+
+
+def test_parsers() -> None:
+    cookies = parse_cookie_header("Cookie: PHPSESSID=abc123; X-CSRF-TOKEN=tok999")
+    assert cookies == {"PHPSESSID": "abc123", "X-CSRF-TOKEN": "tok999"}
+
+    list_res = parse_challenge_list_html(SAMPLE_LIST_HTML)
+    assert list_res.max_page == 130
+    assert len(list_res.contest_tags) == 2
+    assert len(list_res.cards) == 2
+    assert list_res.cards[0].id == 205
+    assert list_res.cards[0].contest_name == "SusCTF-2017"
+    assert list_res.cards[0].category == "Crypto"
+    assert list_res.cards[0].solves_count == 6503
+    assert list_res.cards[1].remote_solved is True
+
+    detail = parse_challenge_detail_html(SAMPLE_DETAIL_HTML, 403)
+    assert detail.title == "Inspect Me"
+    assert detail.contest_name == "HackINI-2021"
+    assert detail.has_scene is True
+    assert detail.attachment_url == "https://ctf.bugku.com/attachment/download/file/403.html"
+    assert detail.scene is not None
+    assert detail.scene.active is True
+    assert detail.scene.target_url == "http://114.67.175.224:12345"
+    assert detail.scene.expires_at == 1700003600.0
+
+
+def test_guardrails_single_scene_and_5_wrong_skip(tmp_path: Path) -> None:
+    cfg = AppConfig.load(root_dir=tmp_path)
+    fake = FakeBugkuClient()
+    svc = BugkuService(cfg, client=fake)  # type: ignore[arg-type]
+
+    # Seed a historical solved challenge (should have elapsed = None and not skew CLI average)
+    svc.db.upsert_challenge_summary(
+        challenge_id=99,
+        title="Old Solved",
+        gid=2,
+        contest_name="CISCN-2024",
+        contest_tag_id=131,
+        category="WEB",
+        score=50,
+        coin=0,
+        solves_count=999,
+        url="https://ctf.bugku.com/challenges/detail/id/99.html",
+        remote_solved=True,
+        tid=1,
+    )
+
+    # Start 101 -> creates workspace, downloads attachment, starts scene
+    s1 = svc.start_challenge(101)
+    assert s1["challenge"]["status"] == "in_progress"
+    assert Path(s1["workspace_path"], "CHALLENGE.md").exists()
+    assert len(s1["downloaded_files"]) == 1
+    assert s1["scene"]["challenge_id"] == 101
+
+    # Start 102 -> auto-pauses 101 AND auto-stops 101's scene before starting 102's scene
+    s2 = svc.start_challenge(102)
+    assert 101 in s2["auto_paused_challenges"]
+    assert 101 in fake.deleted_scenes
+    assert svc.db.get_active_scene()["challenge_id"] == 102  # type: ignore[index]
+
+    # Submit wrong flags on 102: duplicate should be intercepted locally
+    r1 = svc.submit_flag(102, "flag{wrong1}")
+    assert r1["correct"] is False and r1["wrong_attempts"] == 1 and r1["auto_skipped"] is False
+    r_dup = svc.submit_flag(102, "flag{wrong1}")
+    assert r_dup["duplicate_flag"] is True and r_dup["wrong_attempts"] == 1
+    assert len(fake.submit_calls) == 1
+
+    for i in range(2, 5):
+        r = svc.submit_flag(102, f"flag{{wrong{i}}}")
+        assert r["auto_skipped"] is False and r["wrong_attempts"] == i
+
+    # 5th wrong attempt triggers auto-skip and destroys active scene!
+    r5 = svc.submit_flag(102, "flag{wrong5}")
+    assert r5["auto_skipped"] is True
+    assert r5["challenge"]["status"] == "skipped"
+    assert svc.db.get_active_scene() is None
+    assert 102 in fake.deleted_scenes
+
+    # Reset 102 puts it back to todo with wrong_attempts = 0
+    reset_res = svc.reset_challenge(102)
+    assert reset_res["challenge"]["status"] == "todo"
+    assert reset_res["challenge"]["wrong_attempts"] == 0
+
+    # Resume and solve 101
+    svc.resume_challenge(101)
+    svc.env_start(101)
+    ok = svc.submit_flag(101, "flag{correct_101}")
+    assert ok["correct"] is True
+    assert ok["challenge"]["solve_source"] == "cli"
+    assert svc.db.get_active_scene() is None
+
+    # Check stats: historical solved vs cli solved separation
+    stats = svc.get_stats()
+    assert stats["summary"]["total"] == 3
+    assert stats["summary"]["solved"] == 2
+    assert stats["summary"]["solved_cli"] == 1
+    assert stats["summary"]["solved_history"] == 1
+    assert stats["summary"]["avg_cli_solve_sec"] is not None
+
+    # Historical solved elapsed must be None (N/A)
+    hist_ch = svc._serialize_challenge(svc.db.get_challenge(99))  # type: ignore[arg-type]
+    assert hist_ch["elapsed_sec"] is None
+    assert hist_ch["elapsed_human"] == "N/A"
+
+
+def test_idle_timeout_caps_duration(tmp_path: Path) -> None:
+    cfg = AppConfig.load(root_dir=tmp_path)
+    fake = FakeBugkuClient()
+    svc = BugkuService(cfg, client=fake)  # type: ignore[arg-type]
+
+    svc.start_challenge(101, download=False, start_env=False)
+    # Simulate started 10 hours ago, last activity 9.5 hours ago (30 min active work, 9.5h idle)
+    now = time.time()
+    svc.db.update_challenge_fields(
+        101,
+        active_session_start=now - 36000,
+        last_activity_at=now - 34200,
+        accumulated_sec=0.0,
+    )
+    paused = svc.reconcile_idle(now=now)
+    assert paused == [101]
+    ch = svc.db.get_challenge(101)
+    assert ch is not None
+    assert ch["status"] == "paused"
+    # Credited ~1800s (30m), NOT 36000s (10h)
+    assert 1790 <= ch["accumulated_sec"] <= 1810
+
+
+def test_dashboard_api(tmp_path: Path) -> None:
+    cfg = AppConfig.load(root_dir=tmp_path)
+    svc = BugkuService(cfg)
+    svc.db.upsert_challenge_summary(
+        challenge_id=205,
+        title="Caesar cipher",
+        gid=2,
+        contest_name="SusCTF-2017",
+        contest_tag_id=102,
+        category="Crypto",
+        score=10,
+        coin=0,
+        solves_count=6503,
+        url="https://ctf.bugku.com/challenges/detail/id/205.html",
+        remote_solved=False,
+        tid=6,
+    )
+    svc.close()
+
+    app = create_app(cfg)
+    tc = TestClient(app)
+
+    r_home = tc.get("/")
+    assert r_home.status_code == 200
+    assert "Bugku 比赛真题自动刷题进度面板" in r_home.text
+
+    r_ov = tc.get("/api/overview")
+    assert r_ov.status_code == 200
+    assert r_ov.json()["summary"]["total"] == 1
+
+    r_ch = tc.get("/api/challenges?category=Crypto")
+    assert r_ch.status_code == 200
+    assert r_ch.json()["total"] == 1
+
+    r_det = tc.get("/api/challenges/205")
+    assert r_det.status_code == 200
+    assert r_det.json()["title"] == "Caesar cipher"
+
+
+def test_parallel_workers_atomic_claim_and_scene_lock(tmp_path: Path) -> None:
+    import concurrent.futures
+
+    cfg = AppConfig.load(root_dir=tmp_path)
+    fake = FakeBugkuClient()
+    svc = BugkuService(cfg, client=fake)  # type: ignore[arg-type]
+
+    # Seed 8 offline Crypto challenges + 2 scene challenges (101 WEB, 102 PWN)
+    for cid in range(300, 308):
+        svc.db.upsert_challenge_summary(
+            challenge_id=cid,
+            title=f"Crypto #{cid}",
+            gid=2,
+            contest_name="TestCTF",
+            contest_tag_id=1,
+            category="Crypto",
+            score=100,
+            coin=0,
+            solves_count=500 - cid,
+            url=f"https://ctf.bugku.com/challenges/detail/id/{cid}.html",
+            remote_solved=False,
+            tid=6,
+        )
+    svc.db.upsert_challenge_summary(
+        challenge_id=101,
+        title="Web Warmup",
+        gid=2,
+        contest_name="CISCN-2024",
+        contest_tag_id=131,
+        category="WEB",
+        score=100,
+        coin=0,
+        solves_count=500,
+        url="https://ctf.bugku.com/challenges/detail/id/101.html",
+        remote_solved=False,
+        tid=1,
+    )
+    svc.db.upsert_challenge_summary(
+        challenge_id=102,
+        title="Pwn Easy",
+        gid=2,
+        contest_name="CISCN-2024",
+        contest_tag_id=131,
+        category="PWN",
+        score=200,
+        coin=0,
+        solves_count=200,
+        url="https://ctf.bugku.com/challenges/detail/id/102.html",
+        remote_solved=False,
+        tid=8,
+    )
+
+    # 8 threads simultaneously claim offline challenges -> must receive 8 DISTINCT IDs (zero collisions!)
+    def _claim(i: int) -> int | None:
+        row = svc.db.atomic_claim_next(worker_id=f"sub-{i}", offline_only=True)
+        return int(row["id"]) if row else None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        claimed_ids = list(ex.map(_claim, range(1, 9)))
+
+    assert len(set(claimed_ids)) == 8
+    assert None not in claimed_ids
+    assert set(claimed_ids) == set(range(300, 308))
+    # All 8 remain in_progress concurrently!
+    assert len(svc.db.get_in_progress_challenges()) == 8
+
+    # Parallel scene lock: sub-web starts 101 (acquires scene); sub-pwn starts 102 -> must NOT kill sub-web's scene!
+    s_web = svc.start_challenge(101, worker_id="sub-web")
+    assert s_web["scene"]["challenge_id"] == 101
+    assert s_web["scene"]["worker_id"] == "sub-web"
+    # Previous 8 offline workers MUST still be in_progress (not auto-paused!)
+    assert len(svc.db.get_in_progress_challenges()) == 9
+
+    s_pwn = svc.start_challenge(102, worker_id="sub-pwn")
+    assert s_pwn["scene_busy"] is True
+    assert s_pwn["scene"] is None
+    assert svc.db.get_active_scene()["challenge_id"] == 101  # type: ignore[index]
+    assert 101 not in fake.deleted_scenes
+
+    # Explicit env_start without force raises SceneBusyError
+    with pytest.raises(SceneBusyError) as exc_info:
+        svc.env_start(102, worker_id="sub-pwn")
+    assert exc_info.value.held_by_challenge_id == 101
+    assert exc_info.value.held_by_worker == "sub-web"
+
+    # Once sub-web solves 101, scene is released -> sub-pwn can start 102's scene cleanly!
+    svc.submit_flag(101, "flag{correct_101}")
+    assert svc.db.get_active_scene() is None
+    env_pwn = svc.env_start(102, worker_id="sub-pwn")
+    assert env_pwn["started"] is True
+    assert svc.db.get_active_scene()["challenge_id"] == 102  # type: ignore[index]
+
+    # Workers summary reports active parallel workers cleanly
+    w_info = svc.list_workers()
+    assert w_info["active_workers_count"] == 9
+    assert w_info["active_scene"]["challenge_id"] == 102
+
+
+def test_error_token_auto_retry_and_not_counted_as_wrong(tmp_path: Path) -> None:
+    import httpx
+    from bugku_cli.bugku_client import BugkuClient, BugkuError
+
+    # 1. Test BugkuClient._ajax auto-refreshes CSRF token and retries on "Error Token"
+    cfg = AppConfig.load(root_dir=tmp_path)
+    cfg_fast = AppConfig(
+        **{**cfg.__dict__, "min_request_interval_sec": 0.0}
+    )
+    calls: list[tuple[str, str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        tok = request.headers.get("X-CSRF-TOKEN", "")
+        calls.append((request.method, request.url.path, tok))
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                text="<html>ok</html>",
+                headers={"Set-Cookie": "X-CSRF-TOKEN=fresh_token_2; Path=/"},
+            )
+        # POST /challenges/checkFlag.html
+        if tok != "fresh_token_2":
+            return httpx.Response(200, json={"code": 0, "msg": "Error Token"})
+        return httpx.Response(200, json={"code": 1, "msg": "恭喜您，回答正确！"})
+
+    client = BugkuClient(cfg_fast)
+    client._client = httpx.Client(
+        base_url="https://ctf.bugku.com",
+        transport=httpx.MockTransport(handler),
+    )
+    client._cookies = {"PHPSESSID": "sess1", "X-CSRF-TOKEN": "stale_token_1"}
+    client._client.cookies.set("X-CSRF-TOKEN", "stale_token_1", domain="ctf.bugku.com", path="/")
+
+    res = client.submit_flag(500, "flag{real}")
+    assert res["code"] == 1
+    assert ("POST", "/challenges/checkFlag.html", "stale_token_1") in calls
+    assert ("GET", "/challenges/detail/id/500.html", "") in calls
+    assert ("POST", "/challenges/checkFlag.html", "fresh_token_2") in calls
+    client.close()
+
+    # 2. Test service.submit_flag NEVER counts persistent Error Token as a wrong attempt
+    class TokenFailClient(FakeBugkuClient):
+        def submit_flag(self, challenge_id: int, flag: str) -> dict[str, Any]:
+            return {"code": 0, "msg": "Error Token"}
+
+    svc = BugkuService(cfg_fast, client=TokenFailClient())  # type: ignore[arg-type]
+    svc.start_challenge(101, download=False, start_env=False)
+    with pytest.raises(BugkuError, match="临时错误"):
+        svc.submit_flag(101, "flag{maybe_right}")
+    ch = svc.db.get_challenge(101)
+    assert ch is not None
+    assert ch["wrong_attempts"] == 0
+    assert ch["status"] == "in_progress"
+    assert svc.db.has_wrong_attempt(101, "flag{maybe_right}") is False
+
+

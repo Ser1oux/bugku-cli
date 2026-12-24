@@ -1,0 +1,1391 @@
+"""Core service layer: challenge lifecycle state machine, timer engine, guardrails, and analytics."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+from .bugku_client import AuthRequiredError, BugkuClient, BugkuError, ChallengeDetail
+from .config import AppConfig, CATEGORY_NAME_TO_TID
+from .db import Database
+
+
+def slugify(text: str, max_len: int = 48) -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", text.strip())
+    cleaned = re.sub(r"\s+", "_", cleaned).strip("._")
+    if not cleaned:
+        return "untitled"
+    return cleaned[:max_len].rstrip("._") or "untitled"
+
+
+def format_duration(seconds: float | None) -> str:
+    if seconds is None:
+        return "N/A"
+    total = max(0, int(round(seconds)))
+    h, rem = divmod(total, 3600)
+    m, s = divmod(rem, 60)
+    if h > 0:
+        return f"{h}h {m:02d}m {s:02d}s"
+    if m > 0:
+        return f"{m}m {s:02d}s"
+    return f"{s}s"
+
+
+class SceneBusyError(BugkuError):
+    """Raised when Bugku's single dynamic container is currently held by another running worker."""
+
+    def __init__(self, message: str, *, held_by_challenge_id: int, held_by_worker: str | None) -> None:
+        super().__init__(message)
+        self.held_by_challenge_id = held_by_challenge_id
+        self.held_by_worker = held_by_worker
+
+
+class BugkuService:
+    """Orchestrates BugkuClient, SQLite Database, timers, workspaces, and guardrails."""
+
+    def __init__(
+        self,
+        config: AppConfig,
+        db: Database | None = None,
+        client: BugkuClient | None = None,
+    ) -> None:
+        self.config = config
+        self.db = db or Database(config.db_path)
+        self._client = client
+
+    @property
+    def client(self) -> BugkuClient:
+        if self._client is None:
+            self._client = BugkuClient(self.config, db=self.db)
+        return self._client
+
+    def close(self) -> None:
+        if self._client is not None:
+            self._client.close()
+
+    # ---- Timer & Idle Cap Engine ----
+
+    def reconcile_idle(self, now: float | None = None) -> list[int]:
+        """Auto-pause any in_progress challenge idle longer than idle_timeout_sec."""
+        ts = now or time.time()
+        idle_limit = self.config.idle_timeout_sec
+        paused_ids: list[int] = []
+        for ch in self.db.get_in_progress_challenges():
+            start_ts = ch["active_session_start"]
+            last_act = ch["last_activity_at"] or start_ts or ts
+            if start_ts is not None and (ts - last_act) > idle_limit:
+                # Credit active time only up to last_activity_at (avoids overnight inflation)
+                delta = max(0.0, last_act - start_ts)
+                new_acc = float(ch["accumulated_sec"] or 0.0) + delta
+                self.db.update_challenge_fields(
+                    ch["id"],
+                    status="paused",
+                    accumulated_sec=new_acc,
+                    active_session_start=None,
+                    updated_at=ts,
+                )
+                self.db.log_event(
+                    "idle_pause",
+                    f"题目 #{ch['id']} ({ch['title']}) 闲置超过 {format_duration(idle_limit)}，已自动挂起计时。",
+                    challenge_id=ch["id"],
+                    details={"credited_sec": round(delta, 2), "idle_sec": round(ts - last_act, 2)},
+                    now=ts,
+                )
+                paused_ids.append(ch["id"])
+        return paused_ids
+
+    def compute_elapsed_sec(self, ch: dict[str, Any], now: float | None = None) -> float | None:
+        """Compute live elapsed seconds; returns None for historical Bugku solves without CLI time."""
+        acc = float(ch.get("accumulated_sec") or 0.0)
+        if ch.get("solve_source") == "history" and acc == 0.0 and ch.get("active_session_start") is None:
+            return None
+        if ch.get("status") == "in_progress" and ch.get("active_session_start") is not None:
+            ts = now or time.time()
+            start_ts = float(ch["active_session_start"])
+            last_act = float(ch.get("last_activity_at") or start_ts)
+            effective_end = min(ts, last_act + self.config.idle_timeout_sec)
+            return acc + max(0.0, effective_end - start_ts)
+        return acc
+
+    def _close_active_timer(self, ch: dict[str, Any], now: float) -> float:
+        acc = float(ch.get("accumulated_sec") or 0.0)
+        start_ts = ch.get("active_session_start")
+        if start_ts is not None:
+            last_act = float(ch.get("last_activity_at") or start_ts)
+            if (now - last_act) > self.config.idle_timeout_sec:
+                delta = max(0.0, last_act - float(start_ts))
+            else:
+                delta = max(0.0, now - float(start_ts))
+            acc += delta
+        return acc
+
+    def _touch_activity(self, challenge_id: int, now: float | None = None) -> None:
+        ts = now or time.time()
+        ch = self.db.get_challenge(challenge_id)
+        if ch and ch["status"] == "in_progress":
+            self.db.update_challenge_fields(challenge_id, last_activity_at=ts, updated_at=ts)
+
+    def _serialize_challenge(self, ch: dict[str, Any], now: float | None = None) -> dict[str, Any]:
+        ts = now or time.time()
+        elapsed = self.compute_elapsed_sec(ch, now=ts)
+        extra_links: list[str] = []
+        if ch.get("extra_links_json"):
+            try:
+                extra_links = json.loads(ch["extra_links_json"])
+            except Exception:
+                extra_links = []
+        return {
+            "id": ch["id"],
+            "title": ch["title"],
+            "contest_name": ch["contest_name"],
+            "contest_tag_id": ch["contest_tag_id"],
+            "category": ch["category"],
+            "score": ch["score"],
+            "coin": ch["coin"],
+            "solves_count": ch["solves_count"],
+            "url": ch["url"],
+            "status": ch["status"],
+            "worker_id": ch.get("worker_id"),
+            "remote_solved": bool(ch["remote_solved"]),
+            "solve_source": ch["solve_source"],
+            "wrong_attempts": ch["wrong_attempts"],
+            "max_wrong_attempts": self.config.max_wrong_attempts,
+            "skip_reason": ch["skip_reason"],
+            "has_scene": bool(ch["has_scene"]),
+            "attachment_url": ch["attachment_url"],
+            "extra_links": extra_links,
+            "description": ch["description"],
+            "hint": ch["hint"],
+            "author": ch["author"],
+            "workspace_path": ch["workspace_path"],
+            "elapsed_sec": round(elapsed, 1) if elapsed is not None else None,
+            "elapsed_human": format_duration(elapsed),
+            "started_at": ch["started_at"],
+            "solved_at": ch["solved_at"],
+            "updated_at": ch["updated_at"],
+        }
+
+    # ---- Auth ----
+
+    def fetch_login_captcha(self) -> tuple[bytes, str, dict[str, str]]:
+        return self.client.fetch_login_captcha()
+
+    def login_with_password(
+        self,
+        *,
+        username: str,
+        password: str,
+        vcode: str,
+        session_cookies: dict[str, str],
+        autologin: bool = True,
+    ) -> dict[str, Any]:
+        res = self.client.login_with_password(
+            username=username,
+            password=password,
+            vcode=vcode,
+            session_cookies=session_cookies,
+            autologin=autologin,
+        )
+        self.db.log_event(
+            "auth",
+            f"账号登录：{'成功' if res.get('authenticated') else '失败'} — {res.get('message')}",
+            details={"authenticated": res.get("authenticated"), "username": res.get("username")},
+        )
+        if res.get("authenticated"):
+            try:
+                solved_ids = self.client.fetch_solved_challenge_ids(gid=self.config.gid)
+                marked = self.db.mark_remote_solved_ids(solved_ids, now=time.time())
+                res["remote_solved_marked"] = marked
+                self.db.log_event(
+                    "sync",
+                    f"登录后自动同步账号已解比赛真题：标记 {marked} 题（远端共 {len(solved_ids)} 题已解）",
+                    details={"remote_solved_total": len(solved_ids), "marked": marked},
+                )
+            except Exception as exc:
+                res["solved_sync_warning"] = str(exc)
+        return res
+
+    def logout_local(self) -> dict[str, Any]:
+        if self.config.auth_path.exists():
+            self.config.auth_path.unlink(missing_ok=True)
+        self.db.set_meta("account_username", "")
+        self.db.log_event("auth", "已清除本地登录凭据")
+        return {"logged_out": True}
+
+    def set_cookie(self, cookie_str: str) -> dict[str, Any]:
+        res = self.client.set_cookie_header(cookie_str)
+        self.db.log_event(
+            "auth",
+            f"更新 Cookie：{res.get('message')}（用户：{res.get('username') or '未知'}）",
+            details=res,
+        )
+        return res
+
+    def auth_status(self) -> dict[str, Any]:
+        return self.client.check_auth()
+
+    # ---- Sync ----
+
+    def sync_challenges(
+        self,
+        *,
+        max_pages: int | None = None,
+        category: str | None = None,
+        tag_id: int | None = None,
+        sync_solved: bool = True,
+        progress_cb: Any | None = None,
+    ) -> dict[str, Any]:
+        """Sync Bugku 比赛真题 (gid=2) list and optionally account solved status."""
+        self.reconcile_idle()
+        tid: int | None = None
+        if category:
+            tid = CATEGORY_NAME_TO_TID.get(category.lower())
+            if tid is None:
+                raise BugkuError(
+                    f"未知分类 '{category}'，可选: {', '.join(sorted(CATEGORY_NAME_TO_TID.keys()))}"
+                )
+
+        first = self.client.fetch_list_page(page=1, gid=self.config.gid, tid=tid, tag_id=tag_id)
+        if first.contest_tags:
+            self.db.upsert_contest_tags(first.contest_tags)
+
+        total_pages = first.max_page
+        target_pages = min(total_pages, max_pages) if max_pages else total_pages
+
+        synced_count = 0
+        now = time.time()
+
+        def ingest_cards(cards: list[Any]) -> None:
+            nonlocal synced_count
+            for card in cards:
+                self.db.upsert_challenge_summary(
+                    challenge_id=card.id,
+                    title=card.title,
+                    gid=self.config.gid,
+                    contest_name=card.contest_name,
+                    contest_tag_id=tag_id or card.contest_tag_id,
+                    category=card.category,
+                    tid=tid or card.tid,
+                    score=card.score,
+                    coin=card.coin,
+                    solves_count=card.solves_count,
+                    url=card.url,
+                    remote_solved=card.remote_solved,
+                    now=now,
+                )
+                synced_count += 1
+
+        ingest_cards(first.cards)
+        if progress_cb:
+            progress_cb(1, target_pages, synced_count)
+
+        for p in range(2, target_pages + 1):
+            page_res = self.client.fetch_list_page(
+                page=p, gid=self.config.gid, tid=tid, tag_id=tag_id
+            )
+            ingest_cards(page_res.cards)
+            if progress_cb:
+                progress_cb(p, target_pages, synced_count)
+
+        # Sync remote solved IDs if authenticated
+        remote_solved_synced = 0
+        auth_checked = False
+        if sync_solved:
+            auth = self.client.check_auth()
+            if auth.get("authenticated"):
+                auth_checked = True
+                solved_ids = self.client.fetch_solved_challenge_ids(
+                    gid=self.config.gid, tid=tid, tag_id=tag_id
+                )
+                remote_solved_synced = self.db.mark_remote_solved_ids(solved_ids, now=time.time())
+
+        self.db.set_meta("last_sync_at", str(time.time()))
+        self.db.set_meta("remote_total_pages", str(total_pages))
+
+        summary = {
+            "pages_synced": target_pages,
+            "remote_total_pages": total_pages,
+            "challenges_synced": synced_count,
+            "contest_tags_found": len(first.contest_tags),
+            "authenticated_solved_sync": auth_checked,
+            "remote_solved_marked": remote_solved_synced,
+        }
+        self.db.log_event(
+            "sync",
+            f"同步比赛真题完成：{target_pages}/{total_pages} 页，共 {synced_count} 题"
+            + (f"，同步已解 {remote_solved_synced} 题" if auth_checked else "（未登录，跳过账号已解状态同步）"),
+            details=summary,
+        )
+        return summary
+
+    # ---- Query & Pick ----
+
+    def list_challenges(
+        self,
+        *,
+        contest: str | None = None,
+        category: str | None = None,
+        status: str | None = None,
+        search: str | None = None,
+        solve_source: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        self.reconcile_idle()
+        now = time.time()
+        rows, total = self.db.list_challenges(
+            contest=contest,
+            category=category,
+            status=status,
+            search=search,
+            solve_source=solve_source,
+            limit=limit,
+            offset=offset,
+        )
+        return {
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "items": [self._serialize_challenge(r, now=now) for r in rows],
+        }
+
+    def pick_next(
+        self,
+        *,
+        contest: str | None = None,
+        category: str | None = None,
+        include_paused: bool = True,
+        offline_only: bool = False,
+        worker_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        self.reconcile_idle()
+        # If worker_id already has an in_progress challenge, return it first
+        if worker_id:
+            mine = self.db.get_in_progress_challenges(worker_id=worker_id)
+            if mine:
+                return self._serialize_challenge(mine[0])
+        statuses = ["paused", "todo"] if include_paused else ["todo"]
+        for st in statuses:
+            rows, _ = self.db.list_challenges(
+                contest=contest, category=category, status=st, limit=50, offset=0
+            )
+            for r in rows:
+                if offline_only and (
+                    r.get("has_scene") or (r.get("category") or "").lower() in ("web", "pwn")
+                ):
+                    continue
+                return self._serialize_challenge(r)
+        return None
+
+    def claim_next_and_start(
+        self,
+        *,
+        worker_id: str = "default",
+        contest: str | None = None,
+        category: str | None = None,
+        offline_only: bool = False,
+        include_paused: bool = False,
+        download: bool = True,
+        start_env: bool = True,
+    ) -> dict[str, Any]:
+        """Atomically claim the next available challenge for `worker_id` and start it.
+
+        Safe for N concurrent subagents calling simultaneously.
+        """
+        self.reconcile_idle()
+        claimed = self.db.atomic_claim_next(
+            worker_id=worker_id,
+            contest=contest,
+            category=category,
+            offline_only=offline_only,
+            include_paused=include_paused,
+        )
+        if claimed is None:
+            return {
+                "picked": None,
+                "worker_id": worker_id,
+                "message": "当前筛选条件下没有可认领的待做题目（可尝试放宽筛选、去掉 --offline-only 或先同步题库）。",
+            }
+        return self.start_challenge(
+            int(claimed["id"]),
+            worker_id=worker_id,
+            download=download,
+            start_env=start_env,
+            already_claimed=True,
+        )
+
+    def claim_batch(
+        self,
+        *,
+        count: int,
+        prefix: str = "sub",
+        contest: str | None = None,
+        category: str | None = None,
+        offline_only: bool = False,
+        include_paused: bool = False,
+        download: bool = True,
+        start_env: bool = False,
+    ) -> dict[str, Any]:
+        """Atomically claim up to `count` distinct challenges for a coordinator to dispatch to subagents."""
+        self.reconcile_idle()
+        claimed_items: list[dict[str, Any]] = []
+        # Find unused worker suffixes so repeated claims don't collide with active workers
+        active_workers = {
+            c.get("worker_id") for c in self.db.get_in_progress_challenges() if c.get("worker_id")
+        }
+        seq = 1
+        for _ in range(max(1, count)):
+            while f"{prefix}-{seq}" in active_workers:
+                seq += 1
+            wid = f"{prefix}-{seq}"
+            active_workers.add(wid)
+            seq += 1
+            # For batch claims, allow at most the first worker to auto-start a scene (if requested);
+            # subsequent workers avoid scene collisions automatically.
+            row = self.db.atomic_claim_next(
+                worker_id=wid,
+                contest=contest,
+                category=category,
+                offline_only=offline_only,
+                include_paused=include_paused,
+            )
+            if row is None:
+                break
+            started = self.start_challenge(
+                int(row["id"]),
+                worker_id=wid,
+                download=download,
+                start_env=start_env and (len(claimed_items) == 0),
+                already_claimed=True,
+            )
+            claimed_items.append({"worker_id": wid, **started})
+        return {
+            "requested": count,
+            "claimed_count": len(claimed_items),
+            "assignments": claimed_items,
+        }
+
+    def list_workers(self) -> dict[str, Any]:
+        self.reconcile_idle()
+        now = time.time()
+        running = self.db.get_in_progress_challenges()
+        scene = self.env_status()
+        workers = [
+            {
+                "worker_id": ch.get("worker_id") or "default",
+                "challenge_id": ch["id"],
+                "title": ch["title"],
+                "contest_name": ch["contest_name"],
+                "category": ch["category"],
+                "wrong_attempts": ch["wrong_attempts"],
+                "elapsed_sec": round(self.compute_elapsed_sec(ch, now=now) or 0.0, 1),
+                "elapsed_human": format_duration(self.compute_elapsed_sec(ch, now=now)),
+                "workspace_path": ch["workspace_path"],
+                "holds_scene": bool(
+                    scene["active"] and scene["scene"]["challenge_id"] == ch["id"]
+                ),
+            }
+            for ch in running
+        ]
+        return {
+            "active_workers_count": len(workers),
+            "workers": workers,
+            "active_scene": scene["scene"] if scene["active"] else None,
+        }
+
+    # ---- Detail & Workspace ----
+
+    def refresh_detail(self, challenge_id: int) -> tuple[dict[str, Any], ChallengeDetail]:
+        detail = self.client.fetch_challenge_detail(challenge_id)
+        now = time.time()
+        self.db.update_challenge_detail(
+            challenge_id=challenge_id,
+            title=detail.title,
+            contest_name=detail.contest_name,
+            contest_tag_id=detail.contest_tag_id,
+            category=detail.category,
+            description=detail.description,
+            hint=detail.hint,
+            author=detail.author,
+            has_scene=detail.has_scene,
+            attachment_url=detail.attachment_url,
+            extra_links=detail.extra_links,
+            score=detail.score,
+            coin=detail.coin,
+            solves_count=detail.solves_count,
+            remote_solved=detail.remote_solved,
+            now=now,
+        )
+        if detail.scene and detail.scene.active:
+            self.db.set_active_scene(
+                challenge_id=challenge_id,
+                target_url=detail.scene.target_url,
+                raw_info=detail.scene.raw_info,
+                started_at=detail.scene.started_at,
+                expires_at=detail.scene.expires_at,
+                now=now,
+            )
+        else:
+            # If DB thought this challenge had an active scene, clear it
+            cur_scene = self.db.get_active_scene()
+            if cur_scene and cur_scene["challenge_id"] == challenge_id:
+                self.db.clear_active_scene(challenge_id)
+        ch = self.db.get_challenge(challenge_id)
+        assert ch is not None
+        return ch, detail
+
+    def show_challenge(self, challenge_id: int, *, refresh: bool = False) -> dict[str, Any]:
+        self.reconcile_idle()
+        ch = self.db.get_challenge(challenge_id)
+        if ch is None or refresh or ch["detail_fetched_at"] is None:
+            ch, _ = self.refresh_detail(challenge_id)
+        self._touch_activity(challenge_id)
+        data = self._serialize_challenge(ch)
+        scene = self.db.get_active_scene()
+        data["active_scene"] = scene if (scene and scene["challenge_id"] == challenge_id) else None
+        data["attempts"] = self.db.list_attempts(challenge_id=challenge_id, limit=10)
+        return data
+
+    def _ensure_workspace(self, ch: dict[str, Any]) -> Path:
+        contest_dir = slugify(ch.get("contest_name") or "uncategorized", max_len=40)
+        chal_dir = f"{ch['id']}-{slugify(ch.get('title') or str(ch['id']), max_len=48)}"
+        ws = self.config.workspaces_dir / contest_dir / chal_dir
+        ws.mkdir(parents=True, exist_ok=True)
+        (ws / "attachments").mkdir(exist_ok=True)
+        self.db.update_challenge_fields(ch["id"], workspace_path=str(ws))
+
+        # Write AI-friendly CHALLENGE.md + challenge.json
+        payload = self._serialize_challenge({**ch, "workspace_path": str(ws)})
+        (ws / "challenge.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        md_lines = [
+            f"# [{ch['id']}] {ch['title']}",
+            "",
+            f"- **赛事**: {ch.get('contest_name') or '未知'}",
+            f"- **分类**: {ch.get('category') or 'Unknown'}",
+            f"- **链接**: {ch.get('url')}",
+            f"- **动态靶机**: {'有' if ch.get('has_scene') else '无'}",
+            f"- **附件**: {ch.get('attachment_url') or '无'}",
+            f"- **提示**: {ch.get('hint') or '无'}",
+            "",
+            "## 题目描述",
+            "",
+            ch.get("description") or "(无描述)",
+            "",
+        ]
+        if payload.get("extra_links"):
+            md_lines.append("## 附加链接")
+            md_lines.extend(f"- {u}" for u in payload["extra_links"])
+            md_lines.append("")
+        (ws / "CHALLENGE.md").write_text("\n".join(md_lines), encoding="utf-8")
+        return ws
+
+    # ---- Guardrail: Strictly Single Active Scene ----
+
+    def _stop_scene_for(self, challenge_id: int, reason: str = "cleanup") -> dict[str, Any]:
+        now = time.time()
+        try:
+            res = self.client.delete_scene(challenge_id)
+            msg = res.get("msg") or "已发送销毁靶机请求"
+            ok = res.get("code") == 1
+        except Exception as exc:
+            res = {"code": 0, "msg": str(exc)}
+            msg = str(exc)
+            ok = False
+        self.db.clear_active_scene(challenge_id)
+        self.db.log_event(
+            "env_stop",
+            f"销毁题目 #{challenge_id} 靶机（{reason}）：{msg}",
+            challenge_id=challenge_id,
+            details={"ok": ok, "reason": reason, "response": res},
+            now=now,
+        )
+        return {"challenge_id": challenge_id, "stopped": ok, "message": msg, "response": res}
+
+    def env_status(self) -> dict[str, Any]:
+        self.reconcile_idle()
+        scene = self.db.get_active_scene()
+        if not scene:
+            return {"active": False, "scene": None}
+        now = time.time()
+        rem = None
+        if scene.get("expires_at"):
+            rem = max(0.0, float(scene["expires_at"]) - now)
+            if rem <= 0:
+                self.db.clear_active_scene(scene["challenge_id"])
+                return {"active": False, "scene": None, "note": "原靶机已到期"}
+        return {
+            "active": True,
+            "scene": {
+                **scene,
+                "remaining_sec": round(rem, 1) if rem is not None else None,
+                "remaining_human": format_duration(rem),
+            },
+        }
+
+    def env_start(
+        self,
+        challenge_id: int,
+        *,
+        worker_id: str | None = None,
+        recreate: bool = False,
+        force: bool = False,
+        wait_sec: int = 0,
+    ) -> dict[str, Any]:
+        self.reconcile_idle()
+        self._touch_activity(challenge_id)
+        ch = self.db.get_challenge(challenge_id)
+        if ch is None or ch["detail_fetched_at"] is None:
+            ch, _ = self.refresh_detail(challenge_id)
+        eff_worker = worker_id or (ch.get("worker_id") if ch else None) or "default"
+
+        # Enforce strict single active scene globally, while protecting other running parallel workers
+        deadline = time.time() + max(0, wait_sec)
+        previous_stopped = None
+        while True:
+            cur = self.db.get_active_scene()
+            if not cur:
+                break
+            if cur["challenge_id"] == challenge_id and not recreate:
+                _, detail = self.refresh_detail(challenge_id)
+                if detail.scene and detail.scene.active:
+                    return {
+                        "started": True,
+                        "reused": True,
+                        "scene": self.db.get_active_scene(),
+                        "message": "该题目靶机已在运行中，直接复用。",
+                    }
+                break
+
+            # Check if another actively running parallel worker owns this scene
+            owner_status = cur.get("challenge_status")
+            owner_worker = cur.get("worker_id") or cur.get("challenge_worker_id")
+            expires_at = cur.get("expires_at")
+            expired = bool(expires_at and float(expires_at) <= time.time())
+            is_other_active_worker = (
+                not expired
+                and owner_status == "in_progress"
+                and owner_worker is not None
+                and owner_worker != eff_worker
+            )
+            if is_other_active_worker and not force:
+                if time.time() < deadline:
+                    time.sleep(3.0)
+                    self.reconcile_idle()
+                    continue
+                raise SceneBusyError(
+                    f"全局单靶机正被子代理 [{owner_worker}] 的题目 #{cur['challenge_id']} ({cur['challenge_title']}) 占用。"
+                    f"请等待释放（--wait 120）、改做无靶机题（--offline-only），或加 --force 强制抢占。",
+                    held_by_challenge_id=int(cur["challenge_id"]),
+                    held_by_worker=str(owner_worker),
+                )
+
+            previous_stopped = self._stop_scene_for(
+                cur["challenge_id"],
+                reason=f"切换至题目 #{challenge_id} 靶机（单靶机限制）",
+            )
+            break
+
+        res = self.client.create_scene(challenge_id)
+        if res.get("code") != 1:
+            msg = res.get("msg") or "启动场景失败"
+            self.db.log_event(
+                "error",
+                f"题目 #{challenge_id} 启动靶机失败：{msg}",
+                challenge_id=challenge_id,
+                details={"response": res},
+            )
+            raise BugkuError(f"启动靶机失败：{msg}")
+
+        # Re-fetch detail page to extract the live target URL & countdown
+        _, detail = self.refresh_detail(challenge_id)
+        now = time.time()
+        if detail.scene and detail.scene.active:
+            self.db.set_active_scene(
+                challenge_id=challenge_id,
+                worker_id=eff_worker,
+                target_url=detail.scene.target_url,
+                raw_info=detail.scene.raw_info,
+                started_at=detail.scene.started_at,
+                expires_at=detail.scene.expires_at,
+                now=now,
+            )
+        else:
+            self.db.set_active_scene(
+                challenge_id=challenge_id,
+                worker_id=eff_worker,
+                target_url=None,
+                raw_info=res.get("msg"),
+                started_at=now,
+                expires_at=None,
+                now=now,
+            )
+
+        scene = self.db.get_active_scene()
+        self.db.log_event(
+            "env_start",
+            f"[{eff_worker}] 题目 #{challenge_id} 启动靶机成功：{scene.get('target_url') if scene else '已启动'}",
+            challenge_id=challenge_id,
+            details={"worker_id": eff_worker, "scene": scene, "previous_stopped": previous_stopped},
+            now=now,
+        )
+        return {
+            "started": True,
+            "reused": False,
+            "worker_id": eff_worker,
+            "previous_stopped": previous_stopped,
+            "scene": scene,
+            "message": res.get("msg") or "靶机启动成功",
+        }
+
+    def env_stop(self, challenge_id: int | None = None) -> dict[str, Any]:
+        self.reconcile_idle()
+        cur = self.db.get_active_scene()
+        target_id = challenge_id or (cur["challenge_id"] if cur else None)
+        if target_id is None:
+            return {"stopped": False, "message": "当前没有运行中的靶机。"}
+        return self._stop_scene_for(target_id, reason="手动关闭")
+
+    def env_extend(self, challenge_id: int, seconds: int = 3600) -> dict[str, Any]:
+        self.reconcile_idle()
+        self._touch_activity(challenge_id)
+        res = self.client.delay_scene(challenge_id, seconds=seconds)
+        if res.get("code") != 1:
+            raise BugkuError(f"靶机续时失败：{res.get('msg') or res}")
+        end_time = None
+        if isinstance(res.get("data"), dict) and res["data"].get("end_time"):
+            end_time = float(res["data"]["end_time"])
+            cur = self.db.get_active_scene()
+            if cur and cur["challenge_id"] == challenge_id:
+                self.db.set_active_scene(
+                    challenge_id=challenge_id,
+                    target_url=cur["target_url"],
+                    raw_info=cur["raw_info"],
+                    started_at=cur["started_at"],
+                    expires_at=end_time,
+                )
+        self.db.log_event(
+            "env_extend",
+            f"题目 #{challenge_id} 靶机续时成功：{res.get('msg') or ''}",
+            challenge_id=challenge_id,
+            details={"end_time": end_time, "response": res},
+        )
+        return {"extended": True, "end_time": end_time, "message": res.get("msg") or "续时成功"}
+
+    # ---- Challenge Lifecycle ----
+
+    def download_attachments(self, challenge_id: int) -> list[str]:
+        self.reconcile_idle()
+        self._touch_activity(challenge_id)
+        ch = self.db.get_challenge(challenge_id)
+        if ch is None or ch["detail_fetched_at"] is None:
+            ch, _ = self.refresh_detail(challenge_id)
+        ws = self._ensure_workspace(ch)
+        downloaded: list[str] = []
+        if ch.get("attachment_url"):
+            path = self.client.download_attachment(ch["attachment_url"], ws / "attachments")
+            downloaded.append(str(path))
+            self.db.log_event(
+                "download",
+                f"下载题目 #{challenge_id} 附件：{path.name}",
+                challenge_id=challenge_id,
+                details={"path": str(path)},
+            )
+        return downloaded
+
+    def start_challenge(
+        self,
+        challenge_id: int,
+        *,
+        worker_id: str = "default",
+        download: bool = True,
+        start_env: bool = True,
+        already_claimed: bool = False,
+    ) -> dict[str, Any]:
+        """Claim a challenge for `worker_id`: refresh detail, prep workspace, download, start scene & timer.
+
+        In parallel subagent mode, only auto-pauses other in_progress challenges owned by the SAME `worker_id`.
+        """
+        self.reconcile_idle()
+        now = time.time()
+
+        # Check current status before fetching
+        existing = self.db.get_challenge(challenge_id)
+        if existing and existing["status"] == "skipped":
+            raise BugkuError(
+                f"题目 #{challenge_id} 已因错误次数超限被跳过（{existing['wrong_attempts']} 次）。"
+                f"如需重做，请先执行 `bugku reset {challenge_id}`。"
+            )
+        if (
+            not already_claimed
+            and existing
+            and existing["status"] == "in_progress"
+            and existing.get("worker_id")
+            and existing.get("worker_id") != worker_id
+        ):
+            raise BugkuError(
+                f"题目 #{challenge_id} 正在被其他子代理 [{existing['worker_id']}] 处理中，请使用 `next --start --worker {worker_id}` 领取其他题目。"
+            )
+
+        # Only auto-pause previous in_progress challenges belonging to the SAME worker_id
+        auto_paused: list[int] = []
+        for active in self.db.get_in_progress_challenges(worker_id=worker_id):
+            if active["id"] != challenge_id:
+                new_acc = self._close_active_timer(active, now)
+                self.db.update_challenge_fields(
+                    active["id"],
+                    status="paused",
+                    accumulated_sec=new_acc,
+                    active_session_start=None,
+                    updated_at=now,
+                )
+                self.db.log_event(
+                    "pause",
+                    f"[{worker_id}] 因切换至题目 #{challenge_id}，自动暂停题目 #{active['id']} ({active['title']})",
+                    challenge_id=active["id"],
+                    now=now,
+                )
+                auto_paused.append(active["id"])
+
+        ch, _ = self.refresh_detail(challenge_id)
+        if ch["status"] == "solved":
+            return {
+                "already_solved": True,
+                "worker_id": worker_id,
+                "challenge": self._serialize_challenge(ch, now=now),
+                "message": f"题目 #{challenge_id} 已是已解决状态。",
+            }
+
+        ws = self._ensure_workspace(ch)
+
+        # Start/resume timer
+        update_fields: dict[str, Any] = {
+            "status": "in_progress",
+            "worker_id": worker_id,
+            "last_activity_at": now,
+            "updated_at": now,
+        }
+        if ch["active_session_start"] is None:
+            update_fields["active_session_start"] = now
+        if ch["started_at"] is None:
+            update_fields["started_at"] = now
+        self.db.update_challenge_fields(challenge_id, **update_fields)
+
+        downloaded_files: list[str] = []
+        download_warning: str | None = None
+        if download and ch.get("attachment_url"):
+            try:
+                downloaded_files = self.download_attachments(challenge_id)
+            except Exception as exc:
+                download_warning = str(exc)
+
+        scene_result: dict[str, Any] | None = None
+        scene_warning: str | None = None
+        scene_busy = False
+        if start_env and ch.get("has_scene"):
+            try:
+                scene_result = self.env_start(challenge_id, worker_id=worker_id)
+            except SceneBusyError as exc:
+                scene_busy = True
+                scene_warning = str(exc)
+            except Exception as exc:
+                scene_warning = str(exc)
+
+        fresh = self.db.get_challenge(challenge_id)
+        assert fresh is not None
+        self.db.log_event(
+            "start",
+            f"[{worker_id}] 开始做题 #{challenge_id} ({fresh['title']}) [{fresh['contest_name']} / {fresh['category']}]",
+            challenge_id=challenge_id,
+            details={"worker_id": worker_id, "workspace": str(ws), "downloaded": downloaded_files},
+            now=now,
+        )
+        cur_scene = self.db.get_active_scene()
+        return {
+            "already_solved": False,
+            "worker_id": worker_id,
+            "challenge": self._serialize_challenge(fresh, now=now),
+            "workspace_path": str(ws),
+            "downloaded_files": downloaded_files,
+            "download_warning": download_warning,
+            "scene": cur_scene if (cur_scene and cur_scene["challenge_id"] == challenge_id) else None,
+            "scene_result": scene_result,
+            "scene_busy": scene_busy,
+            "scene_warning": scene_warning,
+            "auto_paused_challenges": auto_paused,
+        }
+
+    def pause_challenge(self, challenge_id: int) -> dict[str, Any]:
+        self.reconcile_idle()
+        now = time.time()
+        ch = self.db.get_challenge(challenge_id)
+        if not ch:
+            raise BugkuError(f"题目 #{challenge_id} 不存在。")
+        if ch["status"] != "in_progress":
+            return {
+                "paused": False,
+                "message": f"题目 #{challenge_id} 当前状态为 {ch['status']}，无需暂停。",
+                "challenge": self._serialize_challenge(ch, now=now),
+            }
+        new_acc = self._close_active_timer(ch, now)
+        self.db.update_challenge_fields(
+            challenge_id,
+            status="paused",
+            accumulated_sec=new_acc,
+            active_session_start=None,
+            updated_at=now,
+        )
+        self.db.log_event(
+            "pause",
+            f"暂停题目 #{challenge_id} ({ch['title']})，累计耗时 {format_duration(new_acc)}",
+            challenge_id=challenge_id,
+            now=now,
+        )
+        fresh = self.db.get_challenge(challenge_id)
+        assert fresh is not None
+        return {"paused": True, "challenge": self._serialize_challenge(fresh, now=now)}
+
+    def resume_challenge(self, challenge_id: int, *, worker_id: str | None = None) -> dict[str, Any]:
+        self.reconcile_idle()
+        now = time.time()
+        ch = self.db.get_challenge(challenge_id)
+        if not ch:
+            raise BugkuError(f"题目 #{challenge_id} 不存在。")
+        if ch["status"] == "solved":
+            raise BugkuError(f"题目 #{challenge_id} 已解决，无法恢复。")
+        if ch["status"] == "skipped":
+            raise BugkuError(f"题目 #{challenge_id} 已被跳过，请先执行 `bugku reset {challenge_id}`。")
+
+        eff_worker = worker_id or ch.get("worker_id") or "default"
+        # Only pause other running challenges owned by the SAME worker_id
+        for active in self.db.get_in_progress_challenges(worker_id=eff_worker):
+            if active["id"] != challenge_id:
+                new_acc = self._close_active_timer(active, now)
+                self.db.update_challenge_fields(
+                    active["id"],
+                    status="paused",
+                    accumulated_sec=new_acc,
+                    active_session_start=None,
+                    updated_at=now,
+                )
+
+        self.db.update_challenge_fields(
+            challenge_id,
+            status="in_progress",
+            worker_id=eff_worker,
+            active_session_start=ch["active_session_start"] or now,
+            last_activity_at=now,
+            started_at=ch["started_at"] or now,
+            updated_at=now,
+        )
+        self.db.log_event(
+            "resume",
+            f"[{eff_worker}] 恢复题目 #{challenge_id} ({ch['title']}) 计时",
+            challenge_id=challenge_id,
+            now=now,
+        )
+        fresh = self.db.get_challenge(challenge_id)
+        assert fresh is not None
+        return {"resumed": True, "worker_id": eff_worker, "challenge": self._serialize_challenge(fresh, now=now)}
+
+    def giveup_challenge(self, challenge_id: int, reason: str = "") -> dict[str, Any]:
+        self.reconcile_idle()
+        now = time.time()
+        ch = self.db.get_challenge(challenge_id)
+        if not ch:
+            raise BugkuError(f"题目 #{challenge_id} 不存在。")
+        new_acc = self._close_active_timer(ch, now)
+        self.db.update_challenge_fields(
+            challenge_id,
+            status="given_up",
+            skip_reason=reason or "AI/用户主动放弃",
+            accumulated_sec=new_acc,
+            active_session_start=None,
+            updated_at=now,
+        )
+        # Clean up active scene if owned by this challenge
+        cur_scene = self.db.get_active_scene()
+        stopped_scene = None
+        if cur_scene and cur_scene["challenge_id"] == challenge_id:
+            stopped_scene = self._stop_scene_for(challenge_id, reason="放弃题目自动清理")
+        self.db.log_event(
+            "giveup",
+            f"放弃题目 #{challenge_id} ({ch['title']})：{reason or '无原因说明'}",
+            challenge_id=challenge_id,
+            details={"reason": reason, "elapsed_sec": round(new_acc, 1)},
+            now=now,
+        )
+        fresh = self.db.get_challenge(challenge_id)
+        assert fresh is not None
+        return {
+            "given_up": True,
+            "stopped_scene": stopped_scene,
+            "challenge": self._serialize_challenge(fresh, now=now),
+        }
+
+    def reset_challenge(self, challenge_id: int) -> dict[str, Any]:
+        self.reconcile_idle()
+        now = time.time()
+        ch = self.db.get_challenge(challenge_id)
+        if not ch:
+            raise BugkuError(f"题目 #{challenge_id} 不存在。")
+        if ch["status"] == "solved":
+            raise BugkuError(f"题目 #{challenge_id} 已解出，不支持重置为待做。")
+        self.db.update_challenge_fields(
+            challenge_id,
+            status="todo",
+            worker_id=None,
+            wrong_attempts=0,
+            skip_reason=None,
+            active_session_start=None,
+            updated_at=now,
+        )
+        self.db.log_event(
+            "reset",
+            f"重置题目 #{challenge_id} ({ch['title']}) 状态为 todo（错误次数清零）",
+            challenge_id=challenge_id,
+            now=now,
+        )
+        fresh = self.db.get_challenge(challenge_id)
+        assert fresh is not None
+        return {"reset": True, "challenge": self._serialize_challenge(fresh, now=now)}
+
+    # ---- Flag Submission + 5-Wrong Auto-Skip Guardrail ----
+
+    def submit_flag(self, challenge_id: int, flag: str) -> dict[str, Any]:
+        self.reconcile_idle()
+        now = time.time()
+        clean_flag = flag.strip()
+        if not clean_flag:
+            raise BugkuError("Flag 不能为空。")
+
+        ch = self.db.get_challenge(challenge_id)
+        if ch is None:
+            ch, _ = self.refresh_detail(challenge_id)
+
+        if ch["status"] == "solved":
+            return {
+                "correct": True,
+                "already_solved": True,
+                "message": "该题目已标记为已解决。",
+                "challenge": self._serialize_challenge(ch, now=now),
+            }
+
+        if ch["status"] == "skipped":
+            return {
+                "correct": False,
+                "auto_skipped": True,
+                "blocked": True,
+                "wrong_attempts": ch["wrong_attempts"],
+                "max_wrong_attempts": self.config.max_wrong_attempts,
+                "message": f"题目 #{challenge_id} 已达最大错误上限并被跳过，请更换下一题或先 reset。",
+                "challenge": self._serialize_challenge(ch, now=now),
+            }
+
+        # Guard against accidentally resubmitting an identical wrong flag
+        if self.db.has_wrong_attempt(challenge_id, clean_flag):
+            self._touch_activity(challenge_id, now)
+            return {
+                "correct": False,
+                "duplicate_flag": True,
+                "auto_skipped": False,
+                "wrong_attempts": ch["wrong_attempts"],
+                "remaining_attempts": max(0, self.config.max_wrong_attempts - ch["wrong_attempts"]),
+                "message": "该 Flag 此前已提交且判定错误，本次已本地拦截，未消耗提交次数。",
+                "challenge": self._serialize_challenge(ch, now=now),
+            }
+
+        res = self.client.submit_flag(challenge_id, clean_flag)
+        code = res.get("code")
+        msg = str(res.get("msg") or "")
+        msg_lower = msg.lower()
+        is_correct = code == 1 or ("恭喜" in msg and "错误" not in msg) or ("已解决" in msg)
+
+        # Guard: never count transient platform/CSRF/rate-limit/auth errors as a wrong flag attempt!
+        if not is_correct and (
+            "token" in msg_lower
+            or "csrf" in msg_lower
+            or "频繁" in msg
+            or "太快" in msg
+            or "请先登录" in msg
+            or "请登录" in msg
+            or "系统繁忙" in msg
+        ):
+            self._touch_activity(challenge_id, now)
+            self.db.log_event(
+                "error",
+                f"题目 #{challenge_id} ({ch['title']}) 提交遇到平台临时错误（未计入错次）：{msg}",
+                challenge_id=challenge_id,
+                details={"message": msg, "response": res},
+                now=now,
+            )
+            raise BugkuError(f"Bugku 平台返回临时错误（未计入错误次数，请直接重试）：{msg}")
+
+        self.db.record_attempt(
+            challenge_id=challenge_id,
+            flag_submitted=clean_flag,
+            is_correct=is_correct,
+            message=msg,
+            now=now,
+        )
+
+        if is_correct:
+            new_acc = self._close_active_timer(ch, now)
+            self.db.update_challenge_fields(
+                challenge_id,
+                status="solved",
+                remote_solved=1,
+                solve_source="cli",
+                accumulated_sec=new_acc,
+                active_session_start=None,
+                last_activity_at=now,
+                solved_at=now,
+                updated_at=now,
+            )
+            cur_scene = self.db.get_active_scene()
+            stopped_scene = None
+            if cur_scene and cur_scene["challenge_id"] == challenge_id:
+                stopped_scene = self._stop_scene_for(challenge_id, reason="解题成功自动回收靶机")
+            self.db.log_event(
+                "submit_ok",
+                f"题目 #{challenge_id} ({ch['title']}) Flag 正确！耗时 {format_duration(new_acc)}",
+                challenge_id=challenge_id,
+                details={"message": msg, "elapsed_sec": round(new_acc, 1)},
+                now=now,
+            )
+            fresh = self.db.get_challenge(challenge_id)
+            assert fresh is not None
+            return {
+                "correct": True,
+                "auto_skipped": False,
+                "message": msg or "Flag 正确！",
+                "stopped_scene": stopped_scene,
+                "challenge": self._serialize_challenge(fresh, now=now),
+            }
+
+        # Wrong submission
+        new_wrong = int(ch["wrong_attempts"] or 0) + 1
+        auto_skipped = new_wrong > self.config.max_wrong_attempts or new_wrong >= self.config.max_wrong_attempts
+        # Wait: let's honor "一道题如果错误超过5次那就跳过" -> max_wrong_attempts defaults to 5:
+        # When wrong_attempts reaches 5 (5 failed tries), auto-skip immediately so AI moves on instead of trying a 6th!
+        stopped_scene = None
+        if auto_skipped:
+            new_acc = self._close_active_timer(ch, now)
+            reason = f"错误提交达到上限（{new_wrong}/{self.config.max_wrong_attempts}），自动跳过"
+            self.db.update_challenge_fields(
+                challenge_id,
+                status="skipped",
+                wrong_attempts=new_wrong,
+                skip_reason=reason,
+                accumulated_sec=new_acc,
+                active_session_start=None,
+                last_activity_at=now,
+                updated_at=now,
+            )
+            cur_scene = self.db.get_active_scene()
+            if cur_scene and cur_scene["challenge_id"] == challenge_id:
+                stopped_scene = self._stop_scene_for(challenge_id, reason="错误超限自动跳过")
+            self.db.log_event(
+                "auto_skip",
+                f"题目 #{challenge_id} ({ch['title']}) {reason}",
+                challenge_id=challenge_id,
+                details={"wrong_attempts": new_wrong, "last_msg": msg},
+                now=now,
+            )
+        else:
+            self.db.update_challenge_fields(
+                challenge_id,
+                wrong_attempts=new_wrong,
+                last_activity_at=now,
+                updated_at=now,
+            )
+            self.db.log_event(
+                "submit_wrong",
+                f"题目 #{challenge_id} ({ch['title']}) Flag 错误（{new_wrong}/{self.config.max_wrong_attempts}）：{msg}",
+                challenge_id=challenge_id,
+                details={"wrong_attempts": new_wrong, "message": msg},
+                now=now,
+            )
+
+        fresh = self.db.get_challenge(challenge_id)
+        assert fresh is not None
+        return {
+            "correct": False,
+            "auto_skipped": auto_skipped,
+            "wrong_attempts": new_wrong,
+            "max_wrong_attempts": self.config.max_wrong_attempts,
+            "remaining_attempts": max(0, self.config.max_wrong_attempts - new_wrong),
+            "message": msg or "Flag 错误",
+            "stopped_scene": stopped_scene,
+            "next_action": "已自动跳过该题，请调用 `bugku next --start` 切换下一题。" if auto_skipped else None,
+            "challenge": self._serialize_challenge(fresh, now=now),
+        }
+
+    # ---- Analytics & Dashboard Data ----
+
+    def get_stats(self) -> dict[str, Any]:
+        self.reconcile_idle()
+        now = time.time()
+        all_rows = self.db.fetch_all_challenges()
+
+        total = len(all_rows)
+        counts = {
+            "todo": 0,
+            "in_progress": 0,
+            "paused": 0,
+            "solved": 0,
+            "skipped": 0,
+            "given_up": 0,
+        }
+        solved_cli = 0
+        solved_history = 0
+        total_time_sec = 0.0
+        cli_solved_times: list[float] = []
+        in_progress_list: list[dict[str, Any]] = []
+
+        by_category: dict[str, dict[str, Any]] = {}
+        by_contest: dict[str, dict[str, Any]] = {}
+
+        for ch in all_rows:
+            st = ch["status"]
+            if st in counts:
+                counts[st] += 1
+            elapsed = self.compute_elapsed_sec(ch, now=now)
+            if elapsed is not None:
+                total_time_sec += elapsed
+
+            is_solved = st == "solved"
+            is_cli_solved = is_solved and ch["solve_source"] == "cli"
+            is_hist_solved = is_solved and ch["solve_source"] != "cli"
+            if is_cli_solved:
+                solved_cli += 1
+                if elapsed is not None:
+                    cli_solved_times.append(elapsed)
+            elif is_hist_solved:
+                solved_history += 1
+
+            if st == "in_progress":
+                in_progress_list.append(self._serialize_challenge(ch, now=now))
+
+            # Category bucket
+            cat = ch["category"] or "Unknown"
+            cb = by_category.setdefault(
+                cat,
+                {
+                    "category": cat,
+                    "total": 0,
+                    "solved": 0,
+                    "solved_cli": 0,
+                    "solved_history": 0,
+                    "in_progress": 0,
+                    "skipped": 0,
+                    "given_up": 0,
+                    "total_time_sec": 0.0,
+                    "_cli_times": [],
+                },
+            )
+            cb["total"] += 1
+            if is_solved:
+                cb["solved"] += 1
+            if is_cli_solved:
+                cb["solved_cli"] += 1
+                if elapsed is not None:
+                    cb["_cli_times"].append(elapsed)
+            if is_hist_solved:
+                cb["solved_history"] += 1
+            if st == "in_progress":
+                cb["in_progress"] += 1
+            if st == "skipped":
+                cb["skipped"] += 1
+            if st == "given_up":
+                cb["given_up"] += 1
+            if elapsed is not None:
+                cb["total_time_sec"] += elapsed
+
+            # Contest bucket
+            cname = ch["contest_name"] or "未分组赛事"
+            eb = by_contest.setdefault(
+                cname,
+                {
+                    "contest_name": cname,
+                    "total": 0,
+                    "solved": 0,
+                    "solved_cli": 0,
+                    "solved_history": 0,
+                    "in_progress": 0,
+                    "skipped": 0,
+                    "given_up": 0,
+                    "total_time_sec": 0.0,
+                    "_cli_times": [],
+                },
+            )
+            eb["total"] += 1
+            if is_solved:
+                eb["solved"] += 1
+            if is_cli_solved:
+                eb["solved_cli"] += 1
+                if elapsed is not None:
+                    eb["_cli_times"].append(elapsed)
+            if is_hist_solved:
+                eb["solved_history"] += 1
+            if st == "in_progress":
+                eb["in_progress"] += 1
+            if st == "skipped":
+                eb["skipped"] += 1
+            if st == "given_up":
+                eb["given_up"] += 1
+            if elapsed is not None:
+                eb["total_time_sec"] += elapsed
+
+        def finalize_buckets(buckets: dict[str, dict[str, Any]], key: str) -> list[dict[str, Any]]:
+            out = []
+            for b in buckets.values():
+                times = b.pop("_cli_times")
+                avg = (sum(times) / len(times)) if times else None
+                b["completion_rate"] = round((b["solved"] / b["total"] * 100.0), 1) if b["total"] else 0.0
+                b["total_time_sec"] = round(b["total_time_sec"], 1)
+                b["total_time_human"] = format_duration(b["total_time_sec"])
+                b["avg_cli_solve_sec"] = round(avg, 1) if avg is not None else None
+                b["avg_cli_solve_human"] = format_duration(avg)
+                out.append(b)
+            out.sort(key=lambda x: (-x["total"], x[key].lower()))
+            return out
+
+        avg_cli = (sum(cli_solved_times) / len(cli_solved_times)) if cli_solved_times else None
+        meta = self.db.get_all_meta()
+        scene_state = self.env_status()
+
+        return {
+            "generated_at": now,
+            "account_username": meta.get("account_username"),
+            "last_sync_at": float(meta["last_sync_at"]) if meta.get("last_sync_at") else None,
+            "remote_total_pages": int(meta["remote_total_pages"]) if meta.get("remote_total_pages") else None,
+            "config": {
+                "max_wrong_attempts": self.config.max_wrong_attempts,
+                "idle_timeout_sec": self.config.idle_timeout_sec,
+            },
+            "summary": {
+                "total": total,
+                "solved": counts["solved"],
+                "solved_cli": solved_cli,
+                "solved_history": solved_history,
+                "in_progress": counts["in_progress"],
+                "paused": counts["paused"],
+                "todo": counts["todo"],
+                "skipped": counts["skipped"],
+                "given_up": counts["given_up"],
+                "completion_rate": round((counts["solved"] / total * 100.0), 1) if total else 0.0,
+                "total_time_sec": round(total_time_sec, 1),
+                "total_time_human": format_duration(total_time_sec),
+                "avg_cli_solve_sec": round(avg_cli, 1) if avg_cli is not None else None,
+                "avg_cli_solve_human": format_duration(avg_cli),
+            },
+            "current_challenges": in_progress_list,
+            "active_scene": scene_state["scene"] if scene_state["active"] else None,
+            "by_category": finalize_buckets(by_category, "category"),
+            "by_contest": finalize_buckets(by_contest, "contest_name"),
+        }
