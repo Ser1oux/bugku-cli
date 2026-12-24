@@ -159,11 +159,27 @@ def sync_cmd(
     no_solved: bool = typer.Option(
         False, "--no-solved", help="跳过同步账号历史已解决列表"
     ),
+    solved_only: bool = typer.Option(
+        False, "--solved-only", help="仅快速同步账号在官网已解决的题目状态（约1-2秒，不重拉全部130页）"
+    ),
     human: bool = typer.Option(False, "--human", "-H", help="人类可读输出"),
 ) -> None:
     """从 ctf.bugku.com 同步比赛真题题库及账号已解决状态到本地 SQLite。"""
     svc = _get_service()
     try:
+        if solved_only:
+            res = svc.sync_solved_only(force=True)
+            _emit(
+                "sync",
+                res,
+                human=human,
+                human_render=lambda d: console.print(
+                    f"[green]已解状态同步完成[/green] 官网已解 {d.get('remote_solved_total', 0)} 题 | "
+                    f"新标记 {d.get('remote_solved_marked', 0)} 题"
+                ),
+            )
+            return
+
         def _progress(page: int, total: int, count: int) -> None:
             if human:
                 console.print(f"[dim]同步中: 第 {page}/{total} 页，已处理 {count} 题...[/dim]")
@@ -312,14 +328,17 @@ def next_cmd(
     include_paused: bool = typer.Option(
         False, "--include-paused", help="允许重新认领 paused 状态的题目"
     ),
+    min_solves: int = typer.Option(
+        1, "--min-solves", min=0, help="最低平台解出人数（默认 1，优先做有人解过的题；传 0 允许 0 解题）"
+    ),
     start: bool = typer.Option(
-        False, "--start", help="原子认领并立即开始（建目录/下附件/开靶机/开始计时，并发安全）"
+        False, "--start", help="原子认领并立即开始（建目录/下附件/开靶机/开始计时，自动跳过网盘题与坏靶机）"
     ),
     no_download: bool = typer.Option(False, "--no-download", help="配合 --start 使用：不下载附件"),
     no_env: bool = typer.Option(False, "--no-env", help="配合 --start 使用：不自动启动靶机"),
     human: bool = typer.Option(False, "--human", "-H", help="人类可读输出"),
 ) -> None:
-    """挑选/原子认领下一道待做比赛真题（支持多线程子代理并发调用，绝不撞题）。"""
+    """挑选/原子认领下一道待做比赛真题（按解出人数从高到低优先，并发安全，自动跳过网盘与不可用靶机）。"""
     svc = _get_service()
     try:
         if start:
@@ -329,6 +348,7 @@ def next_cmd(
                 category=category,
                 offline_only=offline_only,
                 include_paused=include_paused,
+                min_solves=min_solves,
                 download=not no_download,
                 start_env=not no_env,
             )
@@ -356,6 +376,7 @@ def next_cmd(
                 category=category,
                 include_paused=include_paused,
                 offline_only=offline_only,
+                min_solves=min_solves,
                 worker_id=worker if worker != "default" else None,
             )
             if not picked:
@@ -392,6 +413,9 @@ def claim_cmd(
         False, "--offline-only", help="仅认领无靶机离线题（Crypto/MISC/Reverse/Forensics）"
     ),
     include_paused: bool = typer.Option(False, "--include-paused", help="允许包含 paused 题目"),
+    min_solves: int = typer.Option(
+        1, "--min-solves", min=0, help="最低平台解出人数（默认 1，优先有人解过的题）"
+    ),
     no_download: bool = typer.Option(False, "--no-download", help="不自动下载附件"),
     start_env: bool = typer.Option(False, "--start-env", help="为第 1 个任务自动启动靶机"),
     human: bool = typer.Option(False, "--human", "-H", help="人类可读输出"),
@@ -406,6 +430,7 @@ def claim_cmd(
             category=category,
             offline_only=offline_only,
             include_paused=include_paused,
+            min_solves=min_solves,
             download=not no_download,
             start_env=start_env,
         )

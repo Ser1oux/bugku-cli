@@ -38,11 +38,13 @@ Bugku 平台限制**全局同时最多开启 1 个动态靶机**，但**离线/�
 
 每个子代理务必携带自己专属的 `--worker <唯一名称>`（例如 `sub-1`）：
 
-1. **检查登录态（主代理启动前执行一次即可）**：
+1. **检查登录态并同步最新已解题目（主代理启动前必须执行一次）**：
    ```powershell
    .\bugku.exe auth status
+   .\bugku.exe sync --solved-only
    ```
-   若 `authenticated` 为 `false`，立即停止并提示用户在 `BugkuPanel.exe` 顶部登录栏输入账号密码登录。
+   - 若 `authenticated` 为 `false`，立即停止并提示用户在 `BugkuPanel.exe` 顶部登录栏输入账号密码登录。
+   - `sync --solved-only` 只需 1~2 秒，用于把官网上已经做过的题全部同步到本地，确保所有子代理绝不重复做已解决的题目。
 
 2. **原子领题并开始计时**：
    ```powershell
@@ -77,6 +79,13 @@ Bugku 平台限制**全局同时最多开启 1 个动态靶机**，但**离线/�
 
 ## 护栏与纪律
 
+- **绝对不要重复做已经做过的题目**：
+  - 主代理每次开始前先运行 `.\bugku.exe sync --solved-only` 同步官网已解记录；
+  - 所有子代理**只能**通过 `.\bugku.exe next --start --worker <name>` 或 `.\bugku.exe claim` 领题（数据库与题面双层校验，自动排除 `status = 'solved'` 及 `remote_solved = true`）；
+  - 严禁自行扫描 `workspaces/` 去重做已解题目，严禁对已解题手动调用 `start`；若返回 `already_solved: true` 必须立刻跳过换下一题。
+- **优先做有人解过的题**：`next` / `claim` 默认 `--min-solves 1` 且按平台解出人数降序挑选（最多人做过的最先做，自动避开 0 解题）。
+- **网盘题 / 不可用靶机自动跳过**：如果题面/下载指向外部网盘（百度/夸克/蓝奏/阿里/123 等）或靶机启动失败（如“靶机当前不可用”），`next --start` 会自动标记 `skipped` 并无缝切到下一道可用题，子代理无需手动处理。
+- **严禁死磕超时题**：单题默认限时 **15 分钟**（超时后 `bugku.exe` 自动标记 `skipped` 并回收靶机；可通过 `BUGKU_MAX_SOLVE_TIME_SEC` 调整）。若在 8~12 分钟内没有明确思路或突破口，请主动执行 `.\bugku.exe giveup <id> --reason "耗时过长"` 切下一题。
 - 每个并行子代理**必须使用不同的 `--worker` 名称**（同 `--worker` 再次 `start` 会自动暂停该 worker 上一道题，不同 `--worker` 互不干扰）。
-- 严禁猜 Flag 刷接口；重复提交同一错误 Flag 会被本地拦截不计次。
+- 严禁猜 Flag 刷接口；重复提交同一错误 Flag 会被本地拦截不计次；若遇 `Error Token` 等平台临时错误，CLI 会自动刷新 Token 重试且绝不计入错次。
 - 严禁将 `data/auth.json` 中的凭据输出到终端、日志或任何文件。

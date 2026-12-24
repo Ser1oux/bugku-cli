@@ -8,7 +8,14 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .bugku_client import AuthRequiredError, BugkuClient, BugkuError, ChallengeDetail
+from .bugku_client import (
+    AuthRequiredError,
+    BugkuClient,
+    BugkuError,
+    ChallengeDetail,
+    CloudDriveRequiredError,
+    detect_cloud_drive,
+)
 from .config import AppConfig, CATEGORY_NAME_TO_TID
 from .db import Database
 
@@ -69,15 +76,16 @@ class BugkuService:
     # ---- Timer & Idle Cap Engine ----
 
     def reconcile_idle(self, now: float | None = None) -> list[int]:
-        """Auto-pause any in_progress challenge idle longer than idle_timeout_sec."""
+        """Auto-pause idle in_progress challenges AND auto-skip challenges exceeding max_solve_time_sec."""
         ts = now or time.time()
         idle_limit = self.config.idle_timeout_sec
-        paused_ids: list[int] = []
+        solve_limit = self.config.max_solve_time_sec
+        affected_ids: list[int] = []
         for ch in self.db.get_in_progress_challenges():
             start_ts = ch["active_session_start"]
             last_act = ch["last_activity_at"] or start_ts or ts
+            # 1. Idle timeout check (user/AI disappeared without pausing)
             if start_ts is not None and (ts - last_act) > idle_limit:
-                # Credit active time only up to last_activity_at (avoids overnight inflation)
                 delta = max(0.0, last_act - start_ts)
                 new_acc = float(ch["accumulated_sec"] or 0.0) + delta
                 self.db.update_challenge_fields(
@@ -94,8 +102,73 @@ class BugkuService:
                     details={"credited_sec": round(delta, 2), "idle_sec": round(ts - last_act, 2)},
                     now=ts,
                 )
-                paused_ids.append(ch["id"])
-        return paused_ids
+                affected_ids.append(ch["id"])
+                continue
+
+            # 2. Per-challenge max solve time check (avoid getting stuck on hard/unsolvable tasks)
+            if solve_limit > 0 and start_ts is not None:
+                elapsed = float(ch["accumulated_sec"] or 0.0) + max(0.0, ts - float(start_ts))
+                if elapsed >= solve_limit:
+                    reason = f"单题耗时超过上限（{format_duration(solve_limit)}），自动跳过"
+                    self.db.update_challenge_fields(
+                        ch["id"],
+                        status="skipped",
+                        skip_reason=reason,
+                        accumulated_sec=elapsed,
+                        active_session_start=None,
+                        updated_at=ts,
+                    )
+                    cur_scene = self.db.get_active_scene()
+                    if cur_scene and cur_scene["challenge_id"] == ch["id"]:
+                        self._stop_scene_for(ch["id"], reason="单题超时自动回收靶机")
+                    self.db.log_event(
+                        "auto_skip",
+                        f"题目 #{ch['id']} ({ch['title']}) {reason}",
+                        challenge_id=ch["id"],
+                        details={"elapsed_sec": round(elapsed, 1), "limit_sec": solve_limit},
+                        now=ts,
+                    )
+                    affected_ids.append(ch["id"])
+        return affected_ids
+
+    def _auto_skip_challenge(
+        self,
+        challenge_id: int,
+        reason: str,
+        *,
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        ts = now or time.time()
+        ch = self.db.get_challenge(challenge_id)
+        new_acc = self._close_active_timer(ch, ts) if ch else 0.0
+        self.db.update_challenge_fields(
+            challenge_id,
+            status="skipped",
+            skip_reason=reason,
+            accumulated_sec=new_acc,
+            active_session_start=None,
+            updated_at=ts,
+        )
+        cur_scene = self.db.get_active_scene()
+        stopped_scene = None
+        if cur_scene and cur_scene["challenge_id"] == challenge_id:
+            stopped_scene = self._stop_scene_for(challenge_id, reason=reason)
+        title = ch["title"] if ch else str(challenge_id)
+        self.db.log_event(
+            "auto_skip",
+            f"题目 #{challenge_id} ({title}) {reason}",
+            challenge_id=challenge_id,
+            details={"reason": reason, "elapsed_sec": round(new_acc, 1)},
+            now=ts,
+        )
+        fresh = self.db.get_challenge(challenge_id)
+        assert fresh is not None
+        return {
+            "auto_skipped": True,
+            "skip_reason": reason,
+            "stopped_scene": stopped_scene,
+            "challenge": self._serialize_challenge(fresh, now=ts),
+        }
 
     def compute_elapsed_sec(self, ch: dict[str, Any], now: float | None = None) -> float | None:
         """Compute live elapsed seconds; returns None for historical Bugku solves without CLI time."""
@@ -163,6 +236,12 @@ class BugkuService:
             "workspace_path": ch["workspace_path"],
             "elapsed_sec": round(elapsed, 1) if elapsed is not None else None,
             "elapsed_human": format_duration(elapsed),
+            "max_solve_time_sec": self.config.max_solve_time_sec,
+            "time_remaining_sec": (
+                round(max(0.0, self.config.max_solve_time_sec - elapsed), 1)
+                if (elapsed is not None and self.config.max_solve_time_sec > 0 and ch["status"] == "in_progress")
+                else None
+            ),
             "started_at": ch["started_at"],
             "solved_at": ch["solved_at"],
             "updated_at": ch["updated_at"],
@@ -226,6 +305,39 @@ class BugkuService:
 
     def auth_status(self) -> dict[str, Any]:
         return self.client.check_auth()
+
+    def sync_solved_only(self, *, force: bool = True, max_age_sec: int = 600) -> dict[str, Any]:
+        """Fast (~1-2s) sync of only Bugku's solved list (/status/1.html) so agents never redo solved challenges."""
+        now = time.time()
+        if not force:
+            raw_last = self.db.get_meta("last_solved_sync_at")
+            if raw_last:
+                try:
+                    if (now - float(raw_last)) < max_age_sec:
+                        return {"skipped_recent": True, "remote_solved_marked": 0}
+                except ValueError:
+                    pass
+        auth = self.client.check_auth()
+        if not auth.get("authenticated"):
+            return {
+                "authenticated": False,
+                "remote_solved_total": 0,
+                "remote_solved_marked": 0,
+                "message": "未登录，跳过同步已解状态",
+            }
+        solved_ids = self.client.fetch_solved_challenge_ids(gid=self.config.gid)
+        marked = self.db.mark_remote_solved_ids(solved_ids, now=time.time())
+        self.db.set_meta("last_solved_sync_at", str(time.time()))
+        self.db.log_event(
+            "sync",
+            f"快速同步已解状态：官网已解 {len(solved_ids)} 题，新标记 {marked} 题",
+            details={"remote_solved_total": len(solved_ids), "marked": marked},
+        )
+        return {
+            "authenticated": True,
+            "remote_solved_total": len(solved_ids),
+            "remote_solved_marked": marked,
+        }
 
     # ---- Sync ----
 
@@ -301,6 +413,7 @@ class BugkuService:
                     gid=self.config.gid, tid=tid, tag_id=tag_id
                 )
                 remote_solved_synced = self.db.mark_remote_solved_ids(solved_ids, now=time.time())
+                self.db.set_meta("last_solved_sync_at", str(time.time()))
 
         self.db.set_meta("last_sync_at", str(time.time()))
         self.db.set_meta("remote_total_pages", str(total_pages))
@@ -359,9 +472,17 @@ class BugkuService:
         category: str | None = None,
         include_paused: bool = True,
         offline_only: bool = False,
+        min_solves: int | None = None,
         worker_id: str | None = None,
     ) -> dict[str, Any] | None:
         self.reconcile_idle()
+        # Keep local DB fresh with Bugku's solved list (at most once every 10 min)
+        try:
+            if hasattr(self.client, "fetch_solved_challenge_ids"):
+                self.sync_solved_only(force=False, max_age_sec=600)
+        except Exception:
+            pass
+        eff_min_solves = self.config.min_solves_default if min_solves is None else min_solves
         # If worker_id already has an in_progress challenge, return it first
         if worker_id:
             mine = self.db.get_in_progress_challenges(worker_id=worker_id)
@@ -370,9 +491,13 @@ class BugkuService:
         statuses = ["paused", "todo"] if include_paused else ["todo"]
         for st in statuses:
             rows, _ = self.db.list_challenges(
-                contest=contest, category=category, status=st, limit=50, offset=0
+                contest=contest, category=category, status=st, limit=100, offset=0
             )
             for r in rows:
+                if r.get("remote_solved") or r.get("status") == "solved":
+                    continue
+                if eff_min_solves > 0 and int(r.get("solves_count") or 0) < eff_min_solves:
+                    continue
                 if offline_only and (
                     r.get("has_scene") or (r.get("category") or "").lower() in ("web", "pwn")
                 ):
@@ -388,34 +513,67 @@ class BugkuService:
         category: str | None = None,
         offline_only: bool = False,
         include_paused: bool = False,
+        min_solves: int | None = None,
         download: bool = True,
         start_env: bool = True,
+        max_auto_skips: int = 25,
     ) -> dict[str, Any]:
         """Atomically claim the next available challenge for `worker_id` and start it.
 
-        Safe for N concurrent subagents calling simultaneously.
+        Automatically skips cloud-drive challenges and unstartable scenes, advancing to the
+        next solvable challenge in a single call. Prioritizes highest `solves_count` first.
         """
         self.reconcile_idle()
-        claimed = self.db.atomic_claim_next(
-            worker_id=worker_id,
-            contest=contest,
-            category=category,
-            offline_only=offline_only,
-            include_paused=include_paused,
-        )
-        if claimed is None:
-            return {
-                "picked": None,
-                "worker_id": worker_id,
-                "message": "当前筛选条件下没有可认领的待做题目（可尝试放宽筛选、去掉 --offline-only 或先同步题库）。",
-            }
-        return self.start_challenge(
-            int(claimed["id"]),
-            worker_id=worker_id,
-            download=download,
-            start_env=start_env,
-            already_claimed=True,
-        )
+        # Keep local DB fresh with Bugku's solved list (at most once every 10 min)
+        try:
+            if hasattr(self.client, "fetch_solved_challenge_ids"):
+                self.sync_solved_only(force=False, max_age_sec=600)
+        except Exception:
+            pass
+        eff_min_solves = self.config.min_solves_default if min_solves is None else min_solves
+        auto_skipped_list: list[dict[str, Any]] = []
+
+        for _ in range(max_auto_skips):
+            claimed = self.db.atomic_claim_next(
+                worker_id=worker_id,
+                contest=contest,
+                category=category,
+                offline_only=offline_only,
+                include_paused=include_paused,
+                min_solves=eff_min_solves,
+            )
+            if claimed is None:
+                return {
+                    "picked": None,
+                    "worker_id": worker_id,
+                    "auto_skipped_challenges": auto_skipped_list,
+                    "message": "当前筛选条件下没有可认领的待做题目（可尝试放宽筛选、传 --min-solves 0 或先同步题库）。",
+                }
+            res = self.start_challenge(
+                int(claimed["id"]),
+                worker_id=worker_id,
+                download=download,
+                start_env=start_env,
+                already_claimed=True,
+            )
+            if res.get("auto_skipped") or res.get("already_solved"):
+                auto_skipped_list.append(
+                    {
+                        "id": int(claimed["id"]),
+                        "title": claimed["title"],
+                        "reason": res.get("skip_reason") or res.get("message") or "自动跳过",
+                    }
+                )
+                continue
+            res["auto_skipped_challenges"] = auto_skipped_list
+            return res
+
+        return {
+            "picked": None,
+            "worker_id": worker_id,
+            "auto_skipped_challenges": auto_skipped_list,
+            "message": f"连续自动跳过 {max_auto_skips} 道不可用题目（网盘或靶机无法启动），请检查平台状态或更换题型。",
+        }
 
     def claim_batch(
         self,
@@ -426,31 +584,38 @@ class BugkuService:
         category: str | None = None,
         offline_only: bool = False,
         include_paused: bool = False,
+        min_solves: int | None = None,
         download: bool = True,
         start_env: bool = False,
     ) -> dict[str, Any]:
-        """Atomically claim up to `count` distinct challenges for a coordinator to dispatch to subagents."""
+        """Atomically claim up to `count` distinct solvable challenges for a coordinator to dispatch."""
         self.reconcile_idle()
+        # Keep local DB fresh with Bugku's solved list (at most once every 10 min)
+        try:
+            if hasattr(self.client, "fetch_solved_challenge_ids"):
+                self.sync_solved_only(force=False, max_age_sec=600)
+        except Exception:
+            pass
+        eff_min_solves = self.config.min_solves_default if min_solves is None else min_solves
         claimed_items: list[dict[str, Any]] = []
-        # Find unused worker suffixes so repeated claims don't collide with active workers
+        skipped_items: list[dict[str, Any]] = []
         active_workers = {
             c.get("worker_id") for c in self.db.get_in_progress_challenges() if c.get("worker_id")
         }
         seq = 1
-        for _ in range(max(1, count)):
+        attempts_left = max(1, count) * 6
+        while len(claimed_items) < max(1, count) and attempts_left > 0:
+            attempts_left -= 1
             while f"{prefix}-{seq}" in active_workers:
                 seq += 1
             wid = f"{prefix}-{seq}"
-            active_workers.add(wid)
-            seq += 1
-            # For batch claims, allow at most the first worker to auto-start a scene (if requested);
-            # subsequent workers avoid scene collisions automatically.
             row = self.db.atomic_claim_next(
                 worker_id=wid,
                 contest=contest,
                 category=category,
                 offline_only=offline_only,
                 include_paused=include_paused,
+                min_solves=eff_min_solves,
             )
             if row is None:
                 break
@@ -461,10 +626,22 @@ class BugkuService:
                 start_env=start_env and (len(claimed_items) == 0),
                 already_claimed=True,
             )
+            if started.get("auto_skipped") or started.get("already_solved"):
+                skipped_items.append(
+                    {
+                        "id": int(row["id"]),
+                        "title": row["title"],
+                        "reason": started.get("skip_reason") or started.get("message"),
+                    }
+                )
+                continue
+            active_workers.add(wid)
+            seq += 1
             claimed_items.append({"worker_id": wid, **started})
         return {
             "requested": count,
             "claimed_count": len(claimed_items),
+            "auto_skipped_challenges": skipped_items,
             "assignments": claimed_items,
         }
 
@@ -815,6 +992,14 @@ class BugkuService:
 
         # Check current status before fetching
         existing = self.db.get_challenge(challenge_id)
+        if existing and (existing["status"] == "solved" or existing.get("remote_solved")):
+            return {
+                "already_solved": True,
+                "auto_skipped": False,
+                "worker_id": worker_id,
+                "challenge": self._serialize_challenge(existing, now=now),
+                "message": f"题目 #{challenge_id} 已经做过了（solved），请跳过不要重复做。",
+            }
         if existing and existing["status"] == "skipped":
             raise BugkuError(
                 f"题目 #{challenge_id} 已因错误次数超限被跳过（{existing['wrong_attempts']} 次）。"
@@ -851,13 +1036,29 @@ class BugkuService:
                 )
                 auto_paused.append(active["id"])
 
-        ch, _ = self.refresh_detail(challenge_id)
+        ch, detail = self.refresh_detail(challenge_id)
         if ch["status"] == "solved":
             return {
                 "already_solved": True,
+                "auto_skipped": False,
                 "worker_id": worker_id,
                 "challenge": self._serialize_challenge(ch, now=now),
                 "message": f"题目 #{challenge_id} 已是已解决状态。",
+            }
+
+        # Rule 1: Auto-skip challenges that rely on external cloud drives (网盘)
+        pan_reason = detect_cloud_drive(
+            description=detail.description,
+            hint=detail.hint,
+            attachment_url=detail.attachment_url,
+            extra_links=detail.extra_links,
+        )
+        if pan_reason:
+            skipped = self._auto_skip_challenge(challenge_id, pan_reason, now=now)
+            return {
+                "already_solved": False,
+                "worker_id": worker_id,
+                **skipped,
             }
 
         ws = self._ensure_workspace(ch)
@@ -880,6 +1081,15 @@ class BugkuService:
         if download and ch.get("attachment_url"):
             try:
                 downloaded_files = self.download_attachments(challenge_id)
+            except CloudDriveRequiredError as exc:
+                skipped = self._auto_skip_challenge(challenge_id, str(exc), now=time.time())
+                return {
+                    "already_solved": False,
+                    "worker_id": worker_id,
+                    **skipped,
+                }
+            except AuthRequiredError:
+                raise
             except Exception as exc:
                 download_warning = str(exc)
 
@@ -892,6 +1102,17 @@ class BugkuService:
             except SceneBusyError as exc:
                 scene_busy = True
                 scene_warning = str(exc)
+            except AuthRequiredError:
+                raise
+            except BugkuError as exc:
+                # Rule 2: Auto-skip dynamic scene challenges whose container cannot be started
+                reason = f"靶机无法开启（自动跳过）：{exc}"
+                skipped = self._auto_skip_challenge(challenge_id, reason, now=time.time())
+                return {
+                    "already_solved": False,
+                    "worker_id": worker_id,
+                    **skipped,
+                }
             except Exception as exc:
                 scene_warning = str(exc)
 
@@ -907,6 +1128,7 @@ class BugkuService:
         cur_scene = self.db.get_active_scene()
         return {
             "already_solved": False,
+            "auto_skipped": False,
             "worker_id": worker_id,
             "challenge": self._serialize_challenge(fresh, now=now),
             "workspace_path": str(ws),
@@ -1366,7 +1588,9 @@ class BugkuService:
             "remote_total_pages": int(meta["remote_total_pages"]) if meta.get("remote_total_pages") else None,
             "config": {
                 "max_wrong_attempts": self.config.max_wrong_attempts,
+                "max_solve_time_sec": self.config.max_solve_time_sec,
                 "idle_timeout_sec": self.config.idle_timeout_sec,
+                "min_solves_default": self.config.min_solves_default,
             },
             "summary": {
                 "total": total,

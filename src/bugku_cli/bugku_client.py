@@ -43,6 +43,95 @@ class AuthRequiredError(BugkuError):
     """Raised when Bugku session cookie is missing or expired."""
 
 
+class CloudDriveRequiredError(BugkuError):
+    """Raised when a challenge attachment is hosted on an external cloud drive (网盘)."""
+
+
+CLOUD_DRIVE_DOMAINS = (
+    "pan.baidu.com",
+    "yun.baidu.com",
+    "pan.quark.cn",
+    "aliyundrive.com",
+    "alipan.com",
+    "lanzoui.com",
+    "lanzoux.com",
+    "lanzouw.com",
+    "lanzoub.com",
+    "lanzoup.com",
+    "lanzouy.com",
+    "lanzouq.com",
+    "lanzouo.com",
+    "lanzn.com",
+    "woozooo.com",
+    "123pan.com",
+    "123684.com",
+    "123865.com",
+    "123912.com",
+    "cloud.189.cn",
+    "share.weiyun.com",
+    "weiyun.com",
+    "ctfile.com",
+    "ctfile.net",
+    "mega.nz",
+    "drive.google.com",
+    "1drv.ms",
+    "onedrive.live.com",
+    "pan.xunlei.com",
+    "caiyun.139.com",
+    "cowtransfer.com",
+    "wenshushu.cn",
+    "share.feijipan.com",
+    "mediafire.com",
+)
+
+CLOUD_DRIVE_KEYWORDS = (
+    "百度网盘",
+    "百度云",
+    "夸克网盘",
+    "蓝奏云",
+    "阿里云盘",
+    "123云盘",
+    "天翼云盘",
+    "腾讯微云",
+    "微云",
+    "城通网盘",
+    "网盘链接",
+    "网盘下载",
+    "提取码",
+)
+
+
+def detect_cloud_drive(
+    *,
+    description: str | None = None,
+    hint: str | None = None,
+    attachment_url: str | None = None,
+    extra_links: list[str] | None = None,
+) -> str | None:
+    """Return a human-readable reason if the challenge relies on a cloud drive (网盘), else None."""
+    urls_to_check: list[str] = []
+    if attachment_url:
+        urls_to_check.append(attachment_url)
+    if extra_links:
+        urls_to_check.extend(extra_links)
+    combined_text = "\n".join(x for x in (description, hint) if x)
+    urls_to_check.extend(re.findall(r"https?://[^\s<>'\"）\)]+", combined_text))
+
+    for u in urls_to_check:
+        ul = u.lower()
+        for dom in CLOUD_DRIVE_DOMAINS:
+            if dom in ul:
+                return f"附件位于外部网盘（{dom}），自动跳过"
+
+    # If no direct Bugku attachment exists, check Chinese cloud-drive keywords in text
+    has_direct_bugku_att = bool(attachment_url and "/attachment/download/" in attachment_url)
+    if not has_direct_bugku_att and combined_text:
+        for kw in CLOUD_DRIVE_KEYWORDS:
+            if kw in combined_text:
+                return f"题面提示需要网盘下载（命中“{kw}”），自动跳过"
+    return None
+
+
 @dataclass
 class ChallengeCard:
     id: int
@@ -424,19 +513,24 @@ def parse_challenge_detail_html(
         )
 
     # Solved detection on detail page
+    # Bugku renders `<span class="badge bg-success-bright text-success ml-2">已解决</span>` inside title <h4>
     flag_form = soup.select_one("#flagForm")
     flag_input = soup.select_one("#flag")
     remote_solved = False
-    if flag_input is not None:
+    for badge in soup.select("h4 .badge, .card-body .badge, span.badge"):
+        btxt = badge.get_text(" ", strip=True)
+        if btxt in ("已解决", "已完成", "已通过", "Solved"):
+            remote_solved = True
+            break
+    if not remote_solved and flag_input is not None:
         if flag_input.has_attr("disabled") or flag_input.has_attr("readonly"):
             remote_solved = True
         placeholder = (flag_input.get("placeholder") or "").strip()
         if "已解决" in placeholder or "已完成" in placeholder or "恭喜" in placeholder:
             remote_solved = True
-    elif flag_form is None:
-        # Check if page explicitly indicates solved
+    elif not remote_solved and flag_form is None:
         main_txt = soup.get_text(" ", strip=True)
-        if "恭喜您" in main_txt or "您已解决该题" in main_txt or "已解决该题" in main_txt:
+        if "您已解决该题" in main_txt or "已解决该题" in main_txt:
             remote_solved = True
 
     return ChallengeDetail(
@@ -972,9 +1066,26 @@ class BugkuClient:
             ) as resp:
                 if resp.status_code >= 400:
                     raise BugkuError(f"下载附件失败（HTTP {resp.status_code}）: {url}")
+                final_url = str(resp.url)
+                final_lower = final_url.lower()
+                for dom in CLOUD_DRIVE_DOMAINS:
+                    if dom in final_lower:
+                        raise CloudDriveRequiredError(f"附件重定向到外部网盘（{dom}），自动跳过")
                 ctype = resp.headers.get("content-type", "").lower()
-                if "text/html" in ctype and "/login" in str(resp.url):
-                    raise AuthRequiredError("下载附件需要登录，请先登录 Bugku。")
+                if "text/html" in ctype:
+                    if "/login" in final_lower:
+                        raise AuthRequiredError("下载附件需要登录，请先登录 Bugku。")
+                    # Inspect HTML body in case Bugku renders a cloud-drive jump page instead of a file
+                    preview_bytes = b""
+                    for chunk in resp.iter_bytes():
+                        preview_bytes += chunk
+                        if len(preview_bytes) >= 16384:
+                            break
+                    preview_text = preview_bytes.decode("utf-8", "ignore")
+                    pan_reason = detect_cloud_drive(description=preview_text)
+                    if pan_reason:
+                        raise CloudDriveRequiredError(pan_reason)
+                    raise BugkuError(f"附件下载返回 HTML 页面而非文件（可能已失效或需手动下载）: {final_url}")
 
                 # Determine filename from Content-Disposition or final URL
                 filename = None

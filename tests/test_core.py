@@ -515,3 +515,132 @@ def test_error_token_auto_retry_and_not_counted_as_wrong(tmp_path: Path) -> None
     assert svc.db.has_wrong_attempt(101, "flag{maybe_right}") is False
 
 
+def test_auto_skip_cloud_drive_broken_scene_timeout_and_min_solves(tmp_path: Path) -> None:
+    from bugku_cli.bugku_client import CloudDriveRequiredError, detect_cloud_drive
+
+    assert detect_cloud_drive(description="链接：https://pan.baidu.com/s/1abc 提取码：1234") is not None
+    assert detect_cloud_drive(description="附件请去夸克网盘下载，提取码 abcd") is not None
+    assert detect_cloud_drive(
+        description="normal challenge",
+        attachment_url="https://ctf.bugku.com/attachment/download/file/999.html",
+    ) is None
+
+    cfg = AppConfig.load(root_dir=tmp_path)
+    cfg = AppConfig(**{**cfg.__dict__, "max_solve_time_sec": 600, "idle_timeout_sec": 7200})
+
+    class EdgeCaseClient(FakeBugkuClient):
+        def __init__(self) -> None:
+            super().__init__()
+            # 201: cloud drive in description (highest solves = 900)
+            self.details[201] = ChallengeDetail(
+                id=201, title="Pan Chal", contest_name="C1", contest_tag_id=1, category="MISC",
+                author="a", score=100, coin=0, solves_count=900, hint="",
+                description="下载：https://pan.baidu.com/s/1xyz 提取码 8888",
+                has_scene=False, attachment_url=None, extra_links=[], remote_solved=False, scene=None,
+            )
+            # 202: broken dynamic scene (solves = 800)
+            self.details[202] = ChallengeDetail(
+                id=202, title="Broken Scene", contest_name="C1", contest_tag_id=1, category="WEB",
+                author="a", score=100, coin=0, solves_count=800, hint="",
+                description="web", has_scene=True, attachment_url=None, extra_links=[], remote_solved=False, scene=None,
+            )
+            # 203: attachment redirects to cloud drive (solves = 700)
+            self.details[203] = ChallengeDetail(
+                id=203, title="Redirect Pan", contest_name="C1", contest_tag_id=1, category="Crypto",
+                author="a", score=100, coin=0, solves_count=700, hint="",
+                description="crypto", has_scene=False,
+                attachment_url="https://ctf.bugku.com/attachment/download/file/203.html",
+                extra_links=[], remote_solved=False, scene=None,
+            )
+            # 204: solvable challenge with solves = 600
+            self.details[204] = ChallengeDetail(
+                id=204, title="Good Chal", contest_name="C1", contest_tag_id=1, category="Crypto",
+                author="a", score=100, coin=0, solves_count=600, hint="",
+                description="normal rsa", has_scene=False, attachment_url=None,
+                extra_links=[], remote_solved=False, scene=None,
+            )
+            # 205: 0-solve challenge (should be excluded by default min_solves=1)
+            self.details[205] = ChallengeDetail(
+                id=205, title="Zero Solves", contest_name="C1", contest_tag_id=1, category="Crypto",
+                author="a", score=100, coin=0, solves_count=0, hint="",
+                description="nobody solved", has_scene=False, attachment_url=None,
+                extra_links=[], remote_solved=False, scene=None,
+            )
+
+        def create_scene(self, challenge_id: int) -> dict[str, Any]:
+            if challenge_id == 202:
+                return {"code": 0, "msg": "靶机当前不可用请联系管理员！"}
+            return super().create_scene(challenge_id)
+
+        def download_attachment(self, url: str, dest_dir: Path) -> Path:
+            if "203" in url:
+                raise CloudDriveRequiredError("附件重定向到外部网盘（pan.quark.cn），自动跳过")
+            return super().download_attachment(url, dest_dir)
+
+    fake = EdgeCaseClient()
+    svc = BugkuService(cfg, client=fake)  # type: ignore[arg-type]
+    for cid, d in fake.details.items():
+        if cid >= 201:
+            svc.db.upsert_challenge_summary(
+                challenge_id=cid, title=d.title, gid=2, contest_name=d.contest_name,
+                contest_tag_id=1, category=d.category, tid=6, score=100, coin=0,
+                solves_count=d.solves_count or 0,
+                url=f"https://ctf.bugku.com/challenges/detail/id/{cid}.html",
+                remote_solved=False,
+            )
+
+    # One single claim_next_and_start call auto-skips 201 (pan), 202 (broken scene), 203 (redirect pan)
+    # and seamlessly lands on 204 (Good Chal)!
+    res = svc.claim_next_and_start(worker_id="sub-1")
+    assert res["challenge"]["id"] == 204
+    assert [x["id"] for x in res["auto_skipped_challenges"]] == [201, 202, 203]
+    for sid in (201, 202, 203):
+        c = svc.db.get_challenge(sid)
+        assert c is not None and c["status"] == "skipped"
+
+    # Next claim with default min_solves=1 MUST skip 205 (0 solves)
+    res_none = svc.claim_next_and_start(worker_id="sub-2")
+    assert res_none.get("picked") is None
+    # Passing min_solves=0 allows claiming 205 if explicitly requested
+    res_zero = svc.claim_next_and_start(worker_id="sub-2", min_solves=0)
+    assert res_zero["challenge"]["id"] == 205
+
+    # Solve-time timeout: simulate 204 running for 700s (> 600s limit) while active (last_activity 30s ago)
+    now = time.time()
+    svc.db.update_challenge_fields(
+        204,
+        active_session_start=now - 700,
+        last_activity_at=now - 30,
+        accumulated_sec=0.0,
+    )
+    svc.reconcile_idle(now=now)
+    c204 = svc.db.get_challenge(204)
+    assert c204 is not None
+    assert c204["status"] == "skipped"
+    assert "超过上限" in (c204["skip_reason"] or "")
+
+    # Verify live Bugku solved badge HTML detection
+    solved_html = """
+    <html><head><title>SolvedOne - Bugku</title></head><body>
+    <div class="card-body">
+      <h4>SolvedOne <span class="badge bg-success-bright text-success ml-2">已解决</span></h4>
+      <form id="flagForm"><input name="flag" id="flag" /><input type="hidden" name="id" value="221" /></form>
+    </div></body></html>
+    """
+    d_solved = parse_challenge_detail_html(solved_html, 221)
+    assert d_solved.remote_solved is True
+
+    # Already-solved challenge must immediately return already_solved=True without starting
+    svc.db.upsert_challenge_summary(
+        challenge_id=221, title="SolvedOne", gid=2, contest_name="C1",
+        contest_tag_id=1, category="MISC", tid=4, score=100, coin=0,
+        solves_count=9999, url="https://ctf.bugku.com/challenges/detail/id/221.html",
+        remote_solved=True,
+    )
+    res_dup = svc.start_challenge(221, worker_id="sub-1")
+    assert res_dup["already_solved"] is True
+    assert svc.db.atomic_claim_next(worker_id="sub-3", min_solves=1) is None
+
+
+
+

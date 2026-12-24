@@ -537,11 +537,13 @@ class Database:
         category: str | None = None,
         offline_only: bool = False,
         include_paused: bool = False,
+        min_solves: int = 1,
         now: float | None = None,
     ) -> dict[str, Any] | None:
         """Atomically reserve one available challenge for `worker_id` under BEGIN IMMEDIATE lock.
 
-        Prevents two parallel subagents from ever claiming the same challenge.
+        Prioritizes challenges with the most solvers (`solves_count DESC`) and by default requires
+        `solves_count >= min_solves` (1) so unsolved/broken 0-solve challenges are avoided.
         """
         ts = now or time.time()
         conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
@@ -551,8 +553,14 @@ class Database:
         try:
             conn.execute("BEGIN IMMEDIATE")
             statuses = ("paused", "todo") if include_paused else ("todo",)
-            where: list[str] = [f"status IN ({','.join('?' for _ in statuses)})"]
+            where: list[str] = [
+                f"status IN ({','.join('?' for _ in statuses)})",
+                "remote_solved = 0",
+            ]
             params: list[Any] = list(statuses)
+            if min_solves > 0:
+                where.append("solves_count >= ?")
+                params.append(min_solves)
             if contest:
                 where.append("LOWER(contest_name) LIKE ?")
                 params.append(f"%{contest.lower()}%")

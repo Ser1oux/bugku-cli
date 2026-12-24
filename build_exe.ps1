@@ -45,16 +45,22 @@ Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $releaseDir "丢给C
 请进入目录 $releaseDir ，先阅读其中的 AGENTS.md，然后作为主协调器启动【4 个并行子代理】同时刷 Bugku 比赛真题（使用目录里的 .\bugku.exe）。
 （适用于任意支持终端与子代理的 AI Agent：Codex / Claude Code / Gemini CLI / Cursor / Windsurf / OpenCode / Antigravity 等）
 
+绝对红线与自动过滤规则：
+- 【严禁重复做已经做过的题目】：启动子代理前，主代理必须先运行 .\bugku.exe sync --solved-only（1秒同步官网全部已解状态）；所有子代理只能通过 .\bugku.exe next --start --worker <name> 领题（CLI 自动排除已解题目），严禁重做 workspaces/ 里已解的题；若遇到 already_solved: true 立刻换下一题！
+- 优先做有人做过且解出人数最多的题（默认 --min-solves 1，按解出人数从高到低）；
+- 附件在网盘（百度/夸克/蓝奏/阿里/123等）或靶机无法启动的题，CLI 会自动跳过并直接返回下一道可用题；
+- 单题默认限时 15 分钟（超时自动跳过）；如果 8~12 分钟内没有清晰突破口，直接主动 .\bugku.exe giveup <题目ID> --reason "耗时过长" 切下一题，绝不死磕！
+
 并行分工（原子锁防撞题 + 单靶机防冲突）：
 - 子代理 sub-scene（1 个）：负责动态靶机题，循环执行 .\bugku.exe next --start --worker sub-scene --category WEB（或 PWN）
 - 子代理 sub-1 / sub-2 / sub-3（3 个并行）：负责离线无靶机题，各自独立循环执行 .\bugku.exe next --start --worker <自己的名字> --offline-only（覆盖 Crypto / MISC / Reverse / Forensics，满速并行零冲突！）
 
 每个子代理独立循环：
-1. 调用 .\bugku.exe next --start --worker <worker名>（离线子代理加 --offline-only）原子领取一道不重复的题（自动建目录、下附件、计时）；
+1. 调用 .\bugku.exe next --start --worker <worker名>（离线子代理加 --offline-only）原子领取一道未做过、可解的题；
 2. 仅在返回的 workspace_path 内分析并解出 Flag，不干扰其他子代理；
 3. 运行 .\bugku.exe submit <题目ID> "<flag>" 提交 Flag；
    - 如果正确，继续领取下一题；
-   - 如果错误达到 5 次被自动跳过，或确认无法解出（先运行 .\bugku.exe giveup <题目ID> --reason "原因"），则立即领取下一题继续！
+   - 如果错误达到 5 次、超时 15 分钟自动跳过，或确认解不出（先运行 .\bugku.exe giveup <题目ID> --reason "原因"），则立即领取下一题继续！
 "@ | Set-Content -Encoding UTF8 (Join-Path $releaseDir "丢给Agent的提示词.txt")
 
 Write-Host "`nBuild finished! Portable kit is ready in: $releaseDir" -ForegroundColor Green
