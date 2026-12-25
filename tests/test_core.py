@@ -785,6 +785,31 @@ def test_auth_version_prevents_stale_worker_clobbering_fresh_login(tmp_path: Pat
     stale_worker.close()
 
 
+def test_slugify_and_tar_gz_preview(tmp_path: Path) -> None:
+    import io
+    import tarfile
+    from bugku_cli.service import slugify
+
+    assert slugify("修复&分离") == "修复_分离"
+    assert slugify("base64？¿") == "base64"
+    assert "&" not in slugify("a&b(c)$d")
+
+    tgz = tmp_path / "easyre.tar.gz"
+    with tarfile.open(tgz, "w:gz") as tf:
+        data = b"ELF..."
+        ti = tarfile.TarInfo("easyre")
+        ti.size = len(data)
+        tf.addfile(ti, io.BytesIO(data))
+
+    cfg = AppConfig.load(root_dir=tmp_path)
+    svc = BugkuService(cfg)
+    info = svc._inspect_downloaded_files([str(tgz)])
+    assert info[0]["tar_members"] == ["easyre"]
+    assert info[0]["tar_total_entries"] == 1
+    svc.close()
+
+
+
 
 
 

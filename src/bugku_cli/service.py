@@ -3,11 +3,23 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import tarfile
 import time
 import zipfile
 from pathlib import Path
 from typing import Any
+
+try:
+    import msvcrt  # type: ignore[import-not-found]
+except ImportError:
+    msvcrt = None  # type: ignore[assignment]
+
+try:
+    import fcntl  # type: ignore[import-not-found]
+except ImportError:
+    fcntl = None  # type: ignore[assignment]
 
 from .bugku_client import (
     AuthRequiredError,
@@ -22,8 +34,9 @@ from .db import Database
 
 
 def slugify(text: str, max_len: int = 48) -> str:
-    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", text.strip())
-    cleaned = re.sub(r"\s+", "_", cleaned).strip("._")
+    # Strip Windows invalid path chars AND shell-hostile / unusual punctuation (&, ?, !, $, `, quotes, etc.)
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f&!$`\'";()\[\]{}%#,？¿！，。；：、]+', "_", text.strip())
+    cleaned = re.sub(r"[\s_]+", "_", cleaned).strip("._")
     if not cleaned:
         return "untitled"
     return cleaned[:max_len].rstrip("._") or "untitled"
@@ -310,7 +323,11 @@ class BugkuService:
         return self.client.check_auth()
 
     def sync_solved_only(self, *, force: bool = True, max_age_sec: int = 600) -> dict[str, Any]:
-        """Fast (~1-2s) sync of only Bugku's solved list (/status/1.html) so agents never redo solved challenges."""
+        """Fast sync of Bugku's solved list (/status/1.html) so agents never redo solved challenges.
+
+        When `force=False` (automatic background refresh during `next --start`), uses a non-blocking
+        single-flight lock file so 6 parallel workers starting simultaneously never queue behind it.
+        """
         now = time.time()
         if not force:
             raw_last = self.db.get_meta("last_solved_sync_at")
@@ -320,27 +337,65 @@ class BugkuService:
                         return {"skipped_recent": True, "remote_solved_marked": 0}
                 except ValueError:
                     pass
-        auth = self.client.check_auth()
-        if not auth.get("authenticated"):
+
+        lock_fp = None
+        locked = False
+        if not force:
+            lock_path = self.config.data_dir / "solved_sync.lock"
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            lock_fp = open(lock_path, "a+b")
+            lock_fp.seek(0, os.SEEK_END)
+            if lock_fp.tell() == 0:
+                lock_fp.write(b"\0")
+                lock_fp.flush()
+            try:
+                lock_fp.seek(0)
+                if msvcrt is not None:
+                    msvcrt.locking(lock_fp.fileno(), msvcrt.LK_NBLCK, 1)
+                elif fcntl is not None:
+                    fcntl.flock(lock_fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+            except OSError:
+                lock_fp.close()
+                return {"skipped_in_progress": True, "remote_solved_marked": 0}
+
+        try:
+            # Stamp timestamp optimistically before slow multi-page fetch so sibling workers don't stampede
+            if not force:
+                self.db.set_meta("last_solved_sync_at", str(time.time()))
+            auth = self.client.check_auth()
+            if not auth.get("authenticated"):
+                return {
+                    "authenticated": False,
+                    "remote_solved_total": 0,
+                    "remote_solved_marked": 0,
+                    "message": "未登录，跳过同步已解状态",
+                }
+            solved_ids = self.client.fetch_solved_challenge_ids(gid=self.config.gid)
+            marked = self.db.mark_remote_solved_ids(solved_ids, now=time.time())
+            self.db.set_meta("last_solved_sync_at", str(time.time()))
+            self.db.log_event(
+                "sync",
+                f"快速同步已解状态：官网已解 {len(solved_ids)} 题，新标记 {marked} 题",
+                details={"remote_solved_total": len(solved_ids), "marked": marked},
+            )
             return {
-                "authenticated": False,
-                "remote_solved_total": 0,
-                "remote_solved_marked": 0,
-                "message": "未登录，跳过同步已解状态",
+                "authenticated": True,
+                "remote_solved_total": len(solved_ids),
+                "remote_solved_marked": marked,
             }
-        solved_ids = self.client.fetch_solved_challenge_ids(gid=self.config.gid)
-        marked = self.db.mark_remote_solved_ids(solved_ids, now=time.time())
-        self.db.set_meta("last_solved_sync_at", str(time.time()))
-        self.db.log_event(
-            "sync",
-            f"快速同步已解状态：官网已解 {len(solved_ids)} 题，新标记 {marked} 题",
-            details={"remote_solved_total": len(solved_ids), "marked": marked},
-        )
-        return {
-            "authenticated": True,
-            "remote_solved_total": len(solved_ids),
-            "remote_solved_marked": marked,
-        }
+        finally:
+            if lock_fp is not None:
+                if locked:
+                    try:
+                        lock_fp.seek(0)
+                        if msvcrt is not None:
+                            msvcrt.locking(lock_fp.fileno(), msvcrt.LK_UNLCK, 1)
+                        elif fcntl is not None:
+                            fcntl.flock(lock_fp.fileno(), fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                lock_fp.close()
 
     # ---- Sync ----
 
@@ -760,6 +815,16 @@ class BugkuService:
                         names = zf.namelist()
                         entry["zip_members"] = names[:30]
                         entry["zip_total_entries"] = len(names)
+                except Exception:
+                    pass
+            elif p.exists() and (
+                p.name.lower().endswith((".tar.gz", ".tgz", ".tar", ".tar.bz2", ".tar.xz"))
+            ):
+                try:
+                    with tarfile.open(p, "r:*") as tf:
+                        names = tf.getnames()
+                        entry["tar_members"] = names[:30]
+                        entry["tar_total_entries"] = len(names)
                 except Exception:
                     pass
             info.append(entry)
