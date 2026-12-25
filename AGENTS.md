@@ -72,10 +72,16 @@ Bugku 平台限制**全局同时最多开启 1 个动态靶机**，但**离线/�
    ```
    - `data.correct == true`：计时已自动停止、靶机已自动释放，立刻领取下一题。
    - `data.auto_skipped == true`（单题错满 5 次）：已自动标记跳过并释放靶机，立刻领取下一题。
-   - 确认解不出时，主动放弃释放计时与靶机：
-     ```powershell
-     .\bugku.exe giveup <题目ID> --reason "简述原因"
-     ```
+   - 需要暂时放下当前题时，务必按原因区分两个分区：
+     - **题目能做但过于繁杂 / 耗时较长 / 需大字典或专用工具** → 归入「暂缓攻坚」分区（后续可用 `next --start --deferred` 集中复仇）：
+       ```powershell
+       .\bugku.exe defer <题目ID> --reason "简述繁杂/耗时点"
+       ```
+       （等价于 `.\bugku.exe giveup <题目ID> --complex --reason "..."`）
+     - **因靶机不可用 / 网盘 / 附件损坏 / 缺参数等客观环境问题无法解** → 归入「不可解放弃」：
+       ```powershell
+       .\bugku.exe giveup <题目ID> --reason "简述环境/附件原因"
+       ```
 
 ## 护栏与纪律
 
@@ -85,7 +91,8 @@ Bugku 平台限制**全局同时最多开启 1 个动态靶机**，但**离线/�
   - 严禁自行扫描 `workspaces/` 去重做已解题目，严禁对已解题手动调用 `start`；若返回 `already_solved: true` 必须立刻跳过换下一题。
 - **优先做有人解过的题**：`next` / `claim` 默认 `--min-solves 1` 且按平台解出人数降序挑选（最多人做过的最先做，自动避开 0 解题）。
 - **网盘题 / 不可用靶机自动跳过**：如果题面/下载指向外部网盘（百度/夸克/蓝奏/阿里/123 等）或靶机启动失败（如“靶机当前不可用”），`next --start` 会自动标记 `skipped` 并无缝切到下一道可用题，子代理无需手动处理。
-- **严禁死磕超时题**：单题默认限时 **1 小时（3600 秒）**（超时后 `bugku.exe` 自动标记 `skipped` 并回收靶机；可通过 `BUGKU_MAX_SOLVE_TIME_SEC` 调整）。若长时间没有任何明确思路或突破口，请主动执行 `.\bugku.exe giveup <id> --reason "耗时过长"` 切下一题。
+- **严禁死磕超时题**：单题默认限时 **1 小时（3600 秒）**（超时后 `bugku.exe` 自动标记 `skipped` 并回收靶机；可通过 `BUGKU_MAX_SOLVE_TIME_SEC` 调整）。若题目本身完整可解但过于繁杂/耗时，请执行 `.\bugku.exe defer <id> --reason "原因"` 归入「暂缓攻坚」分区；若属外部环境/缺参/附件损坏等客观不可解原因，执行 `.\bugku.exe giveup <id> --reason "原因"` 切下一题。
+- **集中复仇「暂缓攻坚」分区**：随时可执行 `.\bugku.exe next --start --deferred --worker <name>` 或 `.\bugku.exe claim --deferred --count 4` 专门领取暂缓攻坚分区里的题目。
 - 每个并行子代理**必须使用不同的 `--worker` 名称**（同 `--worker` 再次 `start` 会自动暂停该 worker 上一道题，不同 `--worker` 互不干扰）。
 - 严禁猜 Flag 刷接口；重复提交同一错误 Flag 会被本地拦截不计次；若遇 `Error Token` 等平台临时错误，CLI 会自动刷新 Token 重试且绝不计入错次。
 - 严禁将 `data/auth.json` 中的凭据输出到终端、日志或任何文件。

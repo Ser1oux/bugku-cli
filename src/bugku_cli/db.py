@@ -500,11 +500,12 @@ class Database:
                     CASE status
                         WHEN 'in_progress' THEN 0
                         WHEN 'paused' THEN 1
-                        WHEN 'todo' THEN 2
-                        WHEN 'skipped' THEN 3
-                        WHEN 'given_up' THEN 4
-                        WHEN 'solved' THEN 5
-                        ELSE 6
+                        WHEN 'deferred' THEN 2
+                        WHEN 'todo' THEN 3
+                        WHEN 'skipped' THEN 4
+                        WHEN 'given_up' THEN 5
+                        WHEN 'solved' THEN 6
+                        ELSE 7
                     END,
                     solves_count DESC,
                     id ASC
@@ -537,6 +538,7 @@ class Database:
         category: str | None = None,
         offline_only: bool = False,
         include_paused: bool = False,
+        only_deferred: bool = False,
         min_solves: int = 1,
         now: float | None = None,
     ) -> dict[str, Any] | None:
@@ -544,6 +546,7 @@ class Database:
 
         Prioritizes challenges with the most solvers (`solves_count DESC`) and by default requires
         `solves_count >= min_solves` (1) so unsolved/broken 0-solve challenges are avoided.
+        When `only_deferred=True`, picks exclusively from the `deferred` (暂缓攻坚) partition.
         """
         ts = now or time.time()
         conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
@@ -552,7 +555,10 @@ class Database:
         conn.execute("PRAGMA foreign_keys = ON;")
         try:
             conn.execute("BEGIN IMMEDIATE")
-            statuses = ("paused", "todo") if include_paused else ("todo",)
+            if only_deferred:
+                statuses: tuple[str, ...] = ("deferred",)
+            else:
+                statuses = ("paused", "todo") if include_paused else ("todo",)
             where: list[str] = [
                 f"status IN ({','.join('?' for _ in statuses)})",
                 "remote_solved = 0",

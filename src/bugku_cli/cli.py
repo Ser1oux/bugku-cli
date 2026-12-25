@@ -328,6 +328,9 @@ def next_cmd(
     include_paused: bool = typer.Option(
         False, "--include-paused", help="允许重新认领 paused 状态的题目"
     ),
+    deferred: bool = typer.Option(
+        False, "--deferred", help="仅从「暂缓攻坚」(deferred) 分区认领题目进行复仇/攻坚"
+    ),
     min_solves: int = typer.Option(
         1, "--min-solves", min=0, help="最低平台解出人数（默认 1，优先做有人解过的题；传 0 允许 0 解题）"
     ),
@@ -348,6 +351,7 @@ def next_cmd(
                 category=category,
                 offline_only=offline_only,
                 include_paused=include_paused,
+                only_deferred=deferred,
                 min_solves=min_solves,
                 download=not no_download,
                 start_env=not no_env,
@@ -375,6 +379,7 @@ def next_cmd(
                 contest=contest,
                 category=category,
                 include_paused=include_paused,
+                only_deferred=deferred,
                 offline_only=offline_only,
                 min_solves=min_solves,
                 worker_id=worker if worker != "default" else None,
@@ -413,6 +418,7 @@ def claim_cmd(
         False, "--offline-only", help="仅认领无靶机离线题（Crypto/MISC/Reverse/Forensics）"
     ),
     include_paused: bool = typer.Option(False, "--include-paused", help="允许包含 paused 题目"),
+    deferred: bool = typer.Option(False, "--deferred", help="仅从「暂缓攻坚」(deferred) 分区批量认领题目"),
     min_solves: int = typer.Option(
         1, "--min-solves", min=0, help="最低平台解出人数（默认 1，优先有人解过的题）"
     ),
@@ -430,6 +436,7 @@ def claim_cmd(
             category=category,
             offline_only=offline_only,
             include_paused=include_paused,
+            only_deferred=deferred,
             min_solves=min_solves,
             download=not no_download,
             start_env=start_env,
@@ -654,22 +661,54 @@ def resume_cmd(
         svc.close()
 
 
+@app.command("defer")
+def defer_cmd(
+    challenge_id: int = typer.Argument(..., help="Bugku 题目 ID"),
+    reason: str = typer.Option("", "--reason", "-r", help="暂缓原因说明（如：题目繁杂/耗时较长/需专用工具）"),
+    human: bool = typer.Option(False, "--human", "-H", help="人类可读输出"),
+) -> None:
+    """暂缓攻坚：题目本身可解但过于繁杂/耗时，归入「暂缓攻坚」(deferred) 分区待后续复仇，停止计时并清理靶机。"""
+    svc = _get_service()
+    try:
+        data = svc.defer_challenge(challenge_id, reason=reason)
+        _emit(
+            "defer",
+            data,
+            human=human,
+            human_render=lambda d: console.print(
+                f"题目 #{challenge_id} 已归入「暂缓攻坚」分区，累计耗时 {d['challenge']['elapsed_human']}"
+            ),
+        )
+    except Exception as exc:
+        _handle_error("defer", exc, human)
+    finally:
+        svc.close()
+
+
 @app.command("giveup")
 def giveup_cmd(
     challenge_id: int = typer.Argument(..., help="Bugku 题目 ID"),
     reason: str = typer.Option("", "--reason", "-r", help="放弃原因说明"),
+    complex_defer: bool = typer.Option(
+        False,
+        "--complex",
+        "-c",
+        help="若题目本身能做但因过于繁杂/耗时暂缓，传此项归入「暂缓攻坚」(deferred) 分区（等价于 defer）",
+    ),
     human: bool = typer.Option(False, "--human", "-H", help="人类可读输出"),
 ) -> None:
-    """主动放弃某道题，停止计时并自动清理靶机。"""
+    """主动放弃某道题，停止计时并自动清理靶机（客观不可解用 giveup；能做但繁杂建议用 defer 或 --complex）。"""
     svc = _get_service()
     try:
-        data = svc.giveup_challenge(challenge_id, reason=reason)
+        data = svc.giveup_challenge(challenge_id, reason=reason, complex_defer=complex_defer)
         _emit(
             "giveup",
             data,
             human=human,
             human_render=lambda d: console.print(
-                f"题目 #{challenge_id} 已标记为放弃，耗时 {d['challenge']['elapsed_human']}"
+                f"题目 #{challenge_id} 已归入「暂缓攻坚」分区，耗时 {d['challenge']['elapsed_human']}"
+                if d.get("deferred")
+                else f"题目 #{challenge_id} 已标记为放弃，耗时 {d['challenge']['elapsed_human']}"
             ),
         )
     except Exception as exc:
@@ -683,7 +722,7 @@ def reset_cmd(
     challenge_id: int = typer.Argument(..., help="Bugku 题目 ID"),
     human: bool = typer.Option(False, "--human", "-H", help="人类可读输出"),
 ) -> None:
-    """重置被跳过或已放弃的题目为 todo（清零错误次数）。"""
+    """重置被跳过、已放弃或暂缓攻坚的题目为 todo（清零错误次数）。"""
     svc = _get_service()
     try:
         data = svc.reset_challenge(challenge_id)

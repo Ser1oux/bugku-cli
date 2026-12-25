@@ -244,7 +244,10 @@
     padding: 15px 17px; box-shadow: var(--shadow);
     display: flex; flex-direction: column; justify-content: space-between;
     position: relative; overflow: hidden;
+    transition: border-color 0.16s ease, transform 0.14s ease;
   }
+  .kpi.clickable { cursor: pointer; }
+  .kpi.clickable:hover { border-color: rgba(167, 139, 250, 0.55); transform: translateY(-2px); }
   .kpi::after {
     content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
     background: var(--kpi-accent, transparent); opacity: 0.75;
@@ -372,7 +375,8 @@
   .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
   .b-todo { background: rgba(148, 163, 184, 0.14); color: #94a3b8; }
   .b-in_progress { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
-  .b-paused { background: rgba(167, 139, 250, 0.18); color: #c4b5fd; }
+  .b-paused { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }
+  .b-deferred { background: rgba(168, 85, 247, 0.22); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.35); }
   .b-solved-cli { background: rgba(16, 185, 129, 0.18); color: #34d399; }
   .b-solved-history { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }
   .b-skipped { background: rgba(244, 63, 94, 0.18); color: #fb7185; }
@@ -380,7 +384,13 @@
   body.light .b-solved-cli { color: #059669; }
   body.light .b-solved-history { color: #0284c7; }
   body.light .b-in_progress { color: #d97706; }
+  body.light .b-deferred { color: #7e22ce; background: rgba(168, 85, 247, 0.12); }
   body.light .b-skipped { color: #e11d48; }
+  .filter-pill.pill-deferred.active {
+    background: rgba(168, 85, 247, 0.22); color: #d8b4fe;
+    border-color: rgba(168, 85, 247, 0.55);
+  }
+  body.light .filter-pill.pill-deferred.active { color: #7e22ce; }
 
   .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .pagination { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; font-size: 13px; color: var(--muted); }
@@ -398,6 +408,7 @@
   }
   .et-submit_ok { background: rgba(16, 185, 129, 0.18); color: #34d399; }
   .et-start, .et-resume { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
+  .et-defer { background: rgba(168, 85, 247, 0.22); color: #d8b4fe; }
   .et-auto_skip, .et-submit_wrong, .et-error { background: rgba(244, 63, 94, 0.18); color: #fb7185; }
   .et-sync, .et-download { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }
   .et-default { background: rgba(148, 163, 184, 0.16); color: var(--text-2); }
@@ -540,20 +551,20 @@
         <div class="k-val num" style="color:var(--yellow);" id="kActive">0</div>
         <div class="k-sub" id="kPausedSub">挂起 0 题</div>
       </div>
-      <div class="kpi" style="--kpi-accent: linear-gradient(90deg, #10b981, #34d399);">
-        <div class="k-top"><span>CLI 单题均耗时</span><span>⏱</span></div>
-        <div class="k-val mono" style="font-size:22px;color:var(--green);" id="kAvgTime">N/A</div>
-        <div class="k-sub">仅统计 AI/CLI 实测解出</div>
-      </div>
-      <div class="kpi" style="--kpi-accent: linear-gradient(90deg, #38bdf8, #6366f1);">
+      <div class="kpi" style="--kpi-accent: linear-gradient(90deg, #38bdf8, #10b981);">
         <div class="k-top"><span>累计投入总耗时</span><span>🕒</span></div>
-        <div class="k-val mono" style="font-size:22px;color:var(--accent);" id="kTotalTime">0s</div>
-        <div class="k-sub" id="kLimitSub">单题限时 1h</div>
+        <div class="k-val mono" style="font-size:21px;color:var(--accent);" id="kTotalTime">0s</div>
+        <div class="k-sub" id="kAvgTimeSub">CLI 均耗时 N/A · 限时 1h</div>
+      </div>
+      <div class="kpi clickable" onclick="jumpToDeferred()" title="点击筛选「暂缓攻坚」分区" style="--kpi-accent: linear-gradient(90deg, #8b5cf6, #c084fc);">
+        <div class="k-top"><span>暂缓攻坚（可复仇）</span><span>🧩</span></div>
+        <div class="k-val num" style="color:#c084fc;" id="kDeferred">0</div>
+        <div class="k-sub">能做但繁杂 · 点击筛选</div>
       </div>
       <div class="kpi" style="--kpi-accent: linear-gradient(90deg, #f43f5e, #fb7185);">
-        <div class="k-top"><span>已跳过 / 已放弃</span><span>⏭</span></div>
+        <div class="k-top"><span>环境跳过 / 不可解放弃</span><span>⏭</span></div>
         <div class="k-val num" style="color:var(--red);" id="kSkipGiveup">0</div>
-        <div class="k-sub" id="kSkipSub">自动跳过 0 · 放弃 0</div>
+        <div class="k-sub" id="kSkipSub">自动跳过 0 · 不可解放弃 0</div>
       </div>
     </div>
   </div>
@@ -642,8 +653,9 @@
       <button class="filter-pill" data-st="solved" onclick="setStatusFilter('solved')">已完成</button>
       <button class="filter-pill" data-st="todo" onclick="setStatusFilter('todo')">待做</button>
       <button class="filter-pill" data-st="paused" onclick="setStatusFilter('paused')">挂起</button>
+      <button class="filter-pill pill-deferred" data-st="deferred" id="pillDeferred" onclick="setStatusFilter('deferred')">🧩 暂缓攻坚 (0)</button>
       <button class="filter-pill" data-st="skipped" onclick="setStatusFilter('skipped')">已跳过</button>
-      <button class="filter-pill" data-st="given_up" onclick="setStatusFilter('given_up')">已放弃</button>
+      <button class="filter-pill" data-st="given_up" onclick="setStatusFilter('given_up')">不可解放弃</button>
     </div>
 
     <div style="overflow-x:auto;">
@@ -790,15 +802,17 @@ function statusBadge(ch) {
     todo: ['b-todo', '待做'],
     in_progress: ['b-in_progress', '正在做'],
     paused: ['b-paused', '挂起'],
+    deferred: ['b-deferred', '暂缓攻坚'],
     skipped: ['b-skipped', '已跳过'],
-    given_up: ['b-given_up', '已放弃'],
+    given_up: ['b-given_up', '不可解放弃'],
   };
   const [cls, txt] = map[ch.status] || ['b-todo', ch.status];
-  return `<span class="badge ${cls}">${txt}</span>`;
+  const tip = ch.skip_reason ? ` title="${esc(ch.skip_reason)}"` : '';
+  return `<span class="badge ${cls}"${tip}>${txt}</span>`;
 }
 
 function eventTagClass(t) {
-  if (['submit_ok','start','resume','auto_skip','submit_wrong','error','sync','download'].includes(t)) {
+  if (['submit_ok','start','resume','defer','auto_skip','submit_wrong','error','sync','download'].includes(t)) {
     return `et-${t}`;
   }
   return 'et-default';
@@ -865,11 +879,12 @@ async function fetchOverview() {
   document.getElementById('kRate').textContent = `${s.completion_rate}%`;
   document.getElementById('kActive').textContent = s.in_progress;
   document.getElementById('kPausedSub').textContent = `挂起 ${s.paused} 题`;
+  document.getElementById('kDeferred').textContent = s.deferred ?? 0;
+  document.getElementById('pillDeferred').textContent = `🧩 暂缓攻坚 (${s.deferred ?? 0})`;
   document.getElementById('kSkipGiveup').textContent = s.skipped + s.given_up;
-  document.getElementById('kSkipSub').textContent = `自动跳过 ${s.skipped} · 放弃 ${s.given_up}`;
+  document.getElementById('kSkipSub').textContent = `环境跳过 ${s.skipped} · 不可解放弃 ${s.given_up}`;
   document.getElementById('kTotalTime').textContent = s.total_time_human;
-  document.getElementById('kAvgTime').textContent = s.avg_cli_solve_human;
-  document.getElementById('kLimitSub').textContent = `单题限时 ${fmtDur(overviewData.config.max_solve_time_sec)}`;
+  document.getElementById('kAvgTimeSub').textContent = `CLI 均耗时 ${s.avg_cli_solve_human} · 限时 ${fmtDur(overviewData.config.max_solve_time_sec)}`;
 
   // Live multi-worker panel
   const curCard = document.getElementById('currentChalCard');
@@ -1030,8 +1045,8 @@ async function fetchChallenges() {
         <td class="mono">${esc(ch.elapsed_human)}</td>
         <td class="mono" style="color:var(--muted);">${ch.solves_count}</td>
         <td>
-          ${(ch.status === 'skipped' || ch.status === 'given_up' || ch.status === 'paused')
-            ? `<button class="sm" onclick="resetChal(${ch.id})">重置</button>` : ''}
+          ${(ch.status === 'skipped' || ch.status === 'given_up' || ch.status === 'paused' || ch.status === 'deferred')
+            ? `<button class="sm" onclick="resetChal(${ch.id})">${ch.status === 'deferred' ? '重做' : '重置'}</button>` : ''}
           ${ch.status === 'in_progress'
             ? `<button class="sm" onclick="pauseChal(${ch.id})">暂停</button>` : ''}
         </td>
@@ -1088,6 +1103,14 @@ function filterByContest(contest) {
   document.getElementById('chalTbody').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
+function jumpToDeferred() {
+  document.getElementById('fCategory').value = '';
+  document.getElementById('fContest').value = '';
+  document.getElementById('fSearch').value = '';
+  setStatusFilter('deferred');
+  document.getElementById('statusPills').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
 function clearFilters() {
   currentStatusFilter = '';
   document.querySelectorAll('#statusPills .filter-pill').forEach(btn => {
@@ -1142,6 +1165,24 @@ async function pauseChal(id) {
   await refreshAll();
 }
 
+async function deferChal(id, defaultReason = '') {
+  const reason = window.prompt('请输入移入「暂缓攻坚」分区的原因（可留空）：', defaultReason || '题目可解但过于繁杂/耗时较长');
+  if (reason === null) return;
+  const res = await fetch(`/api/actions/defer/${id}`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ reason }),
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    showToast('操作失败: ' + (err.detail || res.status));
+    return;
+  }
+  showToast(`题目 #${id} 已移入「暂缓攻坚」分区`);
+  closeModal();
+  await refreshAll();
+}
+
 async function stopScene() {
   const res = await fetch('/api/actions/env/stop', { method: 'POST' });
   const data = await res.json();
@@ -1165,8 +1206,12 @@ async function openDetail(id) {
       <span>耗时: <strong class="mono">${esc(ch.elapsed_human)}</strong></span>
       <span>错次: <strong class="mono">${ch.wrong_attempts}/${ch.max_wrong_attempts}</strong></span>
       <a href="${esc(ch.url)}" target="_blank">打开 Bugku 原题 ↗</a>
+      ${ch.status !== 'solved' && ch.status !== 'deferred'
+        ? `<button class="sm" style="margin-left:auto;border-color:rgba(168,85,247,0.45);color:#c084fc;" onclick="deferChal(${ch.id}, '${esc(ch.skip_reason || '')}')">🧩 移入暂缓攻坚</button>` : ''}
+      ${(ch.status === 'deferred' || ch.status === 'given_up' || ch.status === 'skipped' || ch.status === 'paused')
+        ? `<button class="sm primary" onclick="resetChal(${ch.id}).then(closeModal)">重置为待做</button>` : ''}
     </div>
-    ${ch.skip_reason ? `<div style="color:var(--red);font-size:13px;margin-bottom:10px;padding:8px 12px;border-radius:8px;background:var(--red-soft);">跳过/放弃原因: ${esc(ch.skip_reason)}</div>` : ''}
+    ${ch.skip_reason ? `<div style="color:${ch.status === 'deferred' ? '#d8b4fe' : 'var(--red)'};font-size:13px;margin-bottom:10px;padding:8px 12px;border-radius:8px;background:${ch.status === 'deferred' ? 'rgba(168,85,247,0.16)' : 'var(--red-soft)'};">${ch.status === 'deferred' ? '暂缓攻坚原因' : '跳过/放弃原因'}: ${esc(ch.skip_reason)}</div>` : ''}
     ${ch.workspace_path ? `<div style="font-size:12px;color:var(--muted);margin-bottom:10px;">工作目录: <span class="mono">${esc(ch.workspace_path)}</span></div>` : ''}
     ${ch.hint ? `<div style="font-size:13px;margin-bottom:10px;"><strong>提示:</strong> ${esc(ch.hint)}</div>` : ''}
     <div style="font-size:13px;margin-bottom:6px;"><strong>题目描述</strong></div>
@@ -1385,7 +1430,9 @@ async function copyAgentPrompt() {
 - 【严禁重复做已经做过的题目】：启动并行子代理前，主代理必须先执行 .\\bugku.exe sync --solved-only（1秒同步账号最新已解状态）；所有子代理只能通过 .\\bugku.exe next --start --worker <name> 领取未做题目（CLI 会自动过滤所有 solved / remote_solved 题目）；严禁自己挑 workspaces/ 里已存在的旧题或手动对已解题目调用 start；如果某题返回 already_solved: true 必须立刻跳过换下一题！
 - 优先做有人解出且解出人数最多的题（默认 --min-solves 1，按解出数降序）；
 - 需要网盘下载或靶机无法启动的题，CLI 会自动标记跳过并自动切换下一题；
-- 单题默认限时 1 小时（超时自动跳过）；如果长时间仍没有清晰突破口，直接主动 .\\bugku.exe giveup <id> --reason "耗时过长无明显突破" 切下一题，不要死磕！
+- 单题默认限时 1 小时（超时自动跳过）；区分两种放弃：
+  - 若题目本身能做、只是过于繁杂/耗时/缺专用工具或大字典，调用 .\\bugku.exe defer <id> --reason "原因" 归入「暂缓攻坚」分区待后续复仇；
+  - 若因靶机不可用/网盘/附件损坏/平台缺参等客观原因无法解，才调用 .\\bugku.exe giveup <id> --reason "原因"！
 
 并行分工（防止撞题、防止靶机冲突）：
 - 子代理 sub-scene（1 个）：负责动态靶机题，循环执行 .\\bugku.exe next --start --worker sub-scene --category WEB（或 PWN）

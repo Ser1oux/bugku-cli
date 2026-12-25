@@ -529,6 +529,7 @@ class BugkuService:
         contest: str | None = None,
         category: str | None = None,
         include_paused: bool = True,
+        only_deferred: bool = False,
         offline_only: bool = False,
         min_solves: int | None = None,
         worker_id: str | None = None,
@@ -546,7 +547,10 @@ class BugkuService:
             mine = self.db.get_in_progress_challenges(worker_id=worker_id)
             if mine:
                 return self._serialize_challenge(mine[0])
-        statuses = ["paused", "todo"] if include_paused else ["todo"]
+        if only_deferred:
+            statuses = ["deferred"]
+        else:
+            statuses = ["paused", "todo"] if include_paused else ["todo"]
         for st in statuses:
             rows, _ = self.db.list_challenges(
                 contest=contest, category=category, status=st, limit=100, offset=0
@@ -571,6 +575,7 @@ class BugkuService:
         category: str | None = None,
         offline_only: bool = False,
         include_paused: bool = False,
+        only_deferred: bool = False,
         min_solves: int | None = None,
         download: bool = True,
         start_env: bool = True,
@@ -598,6 +603,7 @@ class BugkuService:
                 category=category,
                 offline_only=offline_only,
                 include_paused=include_paused,
+                only_deferred=only_deferred,
                 min_solves=eff_min_solves,
             )
             if claimed is None:
@@ -646,6 +652,7 @@ class BugkuService:
         category: str | None = None,
         offline_only: bool = False,
         include_paused: bool = False,
+        only_deferred: bool = False,
         min_solves: int | None = None,
         download: bool = True,
         start_env: bool = False,
@@ -677,6 +684,7 @@ class BugkuService:
                 category=category,
                 offline_only=offline_only,
                 include_paused=include_paused,
+                only_deferred=only_deferred,
                 min_solves=eff_min_solves,
             )
             if row is None:
@@ -1418,7 +1426,55 @@ class BugkuService:
         assert fresh is not None
         return {"resumed": True, "worker_id": eff_worker, "challenge": self._serialize_challenge(fresh, now=now)}
 
-    def giveup_challenge(self, challenge_id: int, reason: str = "") -> dict[str, Any]:
+    def defer_challenge(self, challenge_id: int, reason: str = "") -> dict[str, Any]:
+        """Mark a solvable-but-complex/time-consuming challenge as `deferred` (暂缓攻坚)."""
+        self.reconcile_idle()
+        now = time.time()
+        ch = self.db.get_challenge(challenge_id)
+        if not ch:
+            raise BugkuError(f"题目 #{challenge_id} 不存在。")
+        if ch["status"] == "solved":
+            raise BugkuError(f"题目 #{challenge_id} 已解出，无需移入暂缓攻坚分区。")
+        new_acc = self._close_active_timer(ch, now)
+        eff_reason = reason.strip() or "题目可解但过于繁杂/耗时较长，暂缓攻坚"
+        self.db.update_challenge_fields(
+            challenge_id,
+            status="deferred",
+            skip_reason=eff_reason,
+            accumulated_sec=new_acc,
+            active_session_start=None,
+            updated_at=now,
+        )
+        cur_scene = self.db.get_active_scene()
+        stopped_scene = None
+        if cur_scene and cur_scene["challenge_id"] == challenge_id:
+            stopped_scene = self._stop_scene_for(challenge_id, reason="暂缓攻坚自动清理靶机")
+        self.db.log_event(
+            "defer",
+            f"移入暂缓攻坚 #{challenge_id} ({ch['title']})：{eff_reason}",
+            challenge_id=challenge_id,
+            details={"reason": eff_reason, "elapsed_sec": round(new_acc, 1)},
+            now=now,
+        )
+        fresh = self.db.get_challenge(challenge_id)
+        assert fresh is not None
+        return {
+            "deferred": True,
+            "stopped_scene": stopped_scene,
+            "challenge": self._serialize_challenge(fresh, now=now),
+        }
+
+    def giveup_challenge(
+        self,
+        challenge_id: int,
+        reason: str = "",
+        *,
+        complex_defer: bool = False,
+    ) -> dict[str, Any]:
+        if complex_defer:
+            res = self.defer_challenge(challenge_id, reason=reason)
+            res["given_up"] = False
+            return res
         self.reconcile_idle()
         now = time.time()
         ch = self.db.get_challenge(challenge_id)
@@ -1664,6 +1720,7 @@ class BugkuService:
             "in_progress": 0,
             "paused": 0,
             "solved": 0,
+            "deferred": 0,
             "skipped": 0,
             "given_up": 0,
         }
@@ -1708,6 +1765,7 @@ class BugkuService:
                     "solved_cli": 0,
                     "solved_history": 0,
                     "in_progress": 0,
+                    "deferred": 0,
                     "skipped": 0,
                     "given_up": 0,
                     "total_time_sec": 0.0,
@@ -1725,6 +1783,8 @@ class BugkuService:
                 cb["solved_history"] += 1
             if st == "in_progress":
                 cb["in_progress"] += 1
+            if st == "deferred":
+                cb["deferred"] += 1
             if st == "skipped":
                 cb["skipped"] += 1
             if st == "given_up":
@@ -1743,6 +1803,7 @@ class BugkuService:
                     "solved_cli": 0,
                     "solved_history": 0,
                     "in_progress": 0,
+                    "deferred": 0,
                     "skipped": 0,
                     "given_up": 0,
                     "total_time_sec": 0.0,
@@ -1760,6 +1821,8 @@ class BugkuService:
                 eb["solved_history"] += 1
             if st == "in_progress":
                 eb["in_progress"] += 1
+            if st == "deferred":
+                eb["deferred"] += 1
             if st == "skipped":
                 eb["skipped"] += 1
             if st == "given_up":
@@ -1804,6 +1867,7 @@ class BugkuService:
                 "in_progress": counts["in_progress"],
                 "paused": counts["paused"],
                 "todo": counts["todo"],
+                "deferred": counts["deferred"],
                 "skipped": counts["skipped"],
                 "given_up": counts["given_up"],
                 "completion_rate": round((counts["solved"] / total * 100.0), 1) if total else 0.0,

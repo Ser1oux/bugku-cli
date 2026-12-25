@@ -50,6 +50,10 @@ class PasswordLoginRequest(BaseModel):
     autologin: bool = True
 
 
+class DeferRequest(BaseModel):
+    reason: str = ""
+
+
 def create_app(config: AppConfig | None = None) -> FastAPI:
     cfg = config or AppConfig.load()
     app = FastAPI(title="Bugku 比赛真题自动刷题进度面板", version="0.1.0")
@@ -228,6 +232,17 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         svc = get_svc()
         try:
             return svc.pause_challenge(challenge_id)
+        except BugkuError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            svc.close()
+
+    @app.post("/api/actions/defer/{challenge_id}")
+    def api_defer_challenge(challenge_id: int, req: DeferRequest | None = None) -> dict[str, Any]:
+        svc = get_svc()
+        try:
+            reason = req.reason if req else ""
+            return svc.defer_challenge(challenge_id, reason=reason)
         except BugkuError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         finally:

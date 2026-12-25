@@ -809,6 +809,66 @@ def test_slugify_and_tar_gz_preview(tmp_path: Path) -> None:
     svc.close()
 
 
+def test_deferred_complex_partition(tmp_path: Path) -> None:
+    cfg = AppConfig.load(root_dir=tmp_path)
+    fake = FakeBugkuClient()
+    svc = BugkuService(cfg, client=fake)  # type: ignore[arg-type]
+
+    for cid, title, solves in [(101, "Web Hard", 100), (102, "Pwn Complex", 50)]:
+        svc.db.upsert_challenge_summary(
+            challenge_id=cid,
+            title=title,
+            gid=2,
+            contest_name="CISCN-2024",
+            contest_tag_id=131,
+            category="Crypto",
+            score=100,
+            coin=0,
+            solves_count=solves,
+            url=f"https://ctf.bugku.com/challenges/detail/id/{cid}.html",
+            remote_solved=False,
+            tid=6,
+        )
+
+    # Start 101 and defer it via defer_challenge
+    svc.start_challenge(101, worker_id="w1", download=False, start_env=False)
+    d1 = svc.defer_challenge(101, reason="题目繁杂，需专门格规约脚本")
+    assert d1["deferred"] is True
+    assert d1["challenge"]["status"] == "deferred"
+    assert "繁杂" in (d1["challenge"]["skip_reason"] or "")
+
+    # Give up 102 with complex_defer=True -> also routes to deferred
+    svc.start_challenge(102, worker_id="w2", download=False, start_env=False)
+    d2 = svc.giveup_challenge(102, reason="字典爆破耗时太长", complex_defer=True)
+    assert d2["deferred"] is True
+    assert d2["given_up"] is False
+    assert d2["challenge"]["status"] == "deferred"
+
+    # Stats count deferred separately from skipped / given_up
+    stats = svc.get_stats()
+    assert stats["summary"]["deferred"] == 2
+    assert stats["summary"]["given_up"] == 0
+    assert sum(c["deferred"] for c in stats["by_category"]) == 2
+
+    # Normal atomic_claim_next must NOT pick deferred challenges
+    assert svc.db.atomic_claim_next(worker_id="w3") is None
+
+    # only_deferred=True claims highest-solves deferred challenge (#101)
+    claimed = svc.db.atomic_claim_next(worker_id="w3", only_deferred=True)
+    assert claimed is not None and claimed["id"] == 101
+
+    # Dashboard API /api/actions/defer/{id} works
+    svc.close()
+    tc = TestClient(create_app(cfg))
+    r_def = tc.post("/api/actions/defer/101", json={"reason": "面板手动移入暂缓攻坚"})
+    assert r_def.status_code == 200
+    assert r_def.json()["challenge"]["status"] == "deferred"
+    r_list = tc.get("/api/challenges?status=deferred")
+    assert r_list.status_code == 200
+    assert r_list.json()["total"] == 2
+
+
+
 
 
 
