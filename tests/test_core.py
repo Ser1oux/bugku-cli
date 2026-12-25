@@ -346,7 +346,7 @@ def test_dashboard_api(tmp_path: Path) -> None:
 
     r_home = tc.get("/")
     assert r_home.status_code == 200
-    assert "Bugku 比赛真题自动刷题进度面板" in r_home.text
+    assert "Bugku AI 刷题控制台" in r_home.text
 
     r_ov = tc.get("/api/overview")
     assert r_ov.status_code == 200
