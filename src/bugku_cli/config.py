@@ -50,7 +50,7 @@ class AppConfig:
     base_url: str = BASE_URL
     gid: int = CONTEST_GID
     max_wrong_attempts: int = 5
-    max_solve_time_sec: int = 900  # 15 minutes per-challenge time budget
+    max_solve_time_sec: int = 3600  # 1 hour per-challenge time budget
     idle_timeout_sec: int = 7200  # 2 hours default idle cap
     min_solves_default: int = 1  # prioritize challenges with >= 1 solver
     min_request_interval_sec: float = 1.0
@@ -70,7 +70,7 @@ class AppConfig:
             auth_path=data_dir / "auth.json",
             workspaces_dir=workspaces_dir,
             max_wrong_attempts=int(os.environ.get("BUGKU_MAX_WRONG_ATTEMPTS", "5")),
-            max_solve_time_sec=int(os.environ.get("BUGKU_MAX_SOLVE_TIME_SEC", "900")),
+            max_solve_time_sec=int(os.environ.get("BUGKU_MAX_SOLVE_TIME_SEC", "3600")),
             idle_timeout_sec=int(os.environ.get("BUGKU_IDLE_TIMEOUT_SEC", "7200")),
             min_solves_default=int(os.environ.get("BUGKU_MIN_SOLVES", "1")),
             min_request_interval_sec=float(

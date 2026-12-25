@@ -1043,7 +1043,7 @@ async function copyAgentPrompt() {
 - 【严禁重复做已经做过的题目】：启动并行子代理前，主代理必须先执行 .\\bugku.exe sync --solved-only（1秒同步账号最新已解状态）；所有子代理只能通过 .\\bugku.exe next --start --worker <name> 领取未做题目（CLI 会自动过滤所有 solved / remote_solved 题目）；严禁自己挑 workspaces/ 里已存在的旧题或手动对已解题目调用 start；如果某题返回 already_solved: true 必须立刻跳过换下一题！
 - 优先做有人解出且解出人数最多的题（默认 --min-solves 1，按解出数降序）；
 - 需要网盘下载或靶机无法启动的题，CLI 会自动标记跳过并自动切换下一题；
-- 单题默认限时 15 分钟（超时自动跳过）；如果 8~12 分钟内仍没有清晰突破口，直接主动 .\\bugku.exe giveup <id> --reason "耗时过长无明显突破" 切下一题，不要死磕！
+- 单题默认限时 1 小时（超时自动跳过）；如果长时间仍没有清晰突破口，直接主动 .\\bugku.exe giveup <id> --reason "耗时过长无明显突破" 切下一题，不要死磕！
 
 并行分工（防止撞题、防止靶机冲突）：
 - 子代理 sub-scene（1 个）：负责动态靶机题，循环执行 .\\bugku.exe next --start --worker sub-scene --category WEB（或 PWN）
@@ -1052,7 +1052,7 @@ async function copyAgentPrompt() {
 每个子代理独立循环：
 1. 调用 .\\bugku.exe next --start --worker <worker名>（离线子代理加 --offline-only）原子领取一道未做过、有人解过、可直接开做的题；
 2. 仅在返回的 workspace_path 内解题，不要修改其他子代理的目录；
-3. 解出后执行 .\\bugku.exe submit <题目ID> "<flag>" 提交；错满 5 次或超过 15 分钟会自动跳过，切下一题继续！`;
+3. 解出后执行 .\\bugku.exe submit <题目ID> "<flag>" 提交；错满 5 次或超过 1 小时会自动跳过，切下一题继续！`;
   try {
     await navigator.clipboard.writeText(prompt);
     showToast('已复制多线程并行子代理提示词（已强约束跳过已做题目）！');
