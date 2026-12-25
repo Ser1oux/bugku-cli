@@ -501,12 +501,13 @@ def workers_cmd(
 def show_cmd(
     challenge_id: int = typer.Argument(..., help="Bugku 题目 ID"),
     refresh: bool = typer.Option(False, "--refresh", "-r", help="强制从 Bugku 重新拉取题面"),
+    local: bool = typer.Option(False, "--local", "-l", help="仅读取本地数据库，不发网络请求（极速查看）"),
     human: bool = typer.Option(False, "--human", "-H", help="人类可读输出"),
 ) -> None:
-    """查看题目详情、描述、附件、靶机状态和历史提交。"""
+    """查看题目详情、描述、附件、关联兄弟题、靶机状态和历史提交。"""
     svc = _get_service()
     try:
-        data = svc.show_challenge(challenge_id, refresh=refresh)
+        data = svc.show_challenge(challenge_id, refresh=refresh, local_only=local)
         _emit(
             "show",
             data,

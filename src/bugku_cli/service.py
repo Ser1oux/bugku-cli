@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import time
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -288,8 +289,10 @@ class BugkuService:
         return res
 
     def logout_local(self) -> dict[str, Any]:
-        if self.config.auth_path.exists():
-            self.config.auth_path.unlink(missing_ok=True)
+        with self.client._http_lock():
+            if self.config.auth_path.exists():
+                self.config.auth_path.unlink(missing_ok=True)
+        self.db.set_meta("auth_verified", "0")
         self.db.set_meta("account_username", "")
         self.db.log_event("auth", "已清除本地登录凭据")
         return {"logged_out": True}
@@ -552,10 +555,14 @@ class BugkuService:
             res = self.start_challenge(
                 int(claimed["id"]),
                 worker_id=worker_id,
+                offline_only=offline_only,
                 download=download,
                 start_env=start_env,
                 already_claimed=True,
             )
+            if res.get("deferred_online"):
+                # Discovered dynamic scene under --offline-only; cached has_scene=1 and left todo for scene workers
+                continue
             if res.get("auto_skipped") or res.get("already_solved"):
                 auto_skipped_list.append(
                     {
@@ -622,10 +629,13 @@ class BugkuService:
             started = self.start_challenge(
                 int(row["id"]),
                 worker_id=wid,
+                offline_only=offline_only,
                 download=download,
                 start_env=start_env and (len(claimed_items) == 0),
                 already_claimed=True,
             )
+            if started.get("deferred_online"):
+                continue
             if started.get("auto_skipped") or started.get("already_solved"):
                 skipped_items.append(
                     {
@@ -714,19 +724,71 @@ class BugkuService:
         assert ch is not None
         return ch, detail
 
-    def show_challenge(self, challenge_id: int, *, refresh: bool = False) -> dict[str, Any]:
+    def show_challenge(
+        self, challenge_id: int, *, refresh: bool = False, local_only: bool = False
+    ) -> dict[str, Any]:
         self.reconcile_idle()
         ch = self.db.get_challenge(challenge_id)
-        if ch is None or refresh or ch["detail_fetched_at"] is None:
+        if ch is None:
+            if local_only:
+                raise BugkuError(f"本地数据库中未找到题目 #{challenge_id}。")
+            ch, _ = self.refresh_detail(challenge_id)
+        elif not local_only and (refresh or ch["detail_fetched_at"] is None):
             ch, _ = self.refresh_detail(challenge_id)
         self._touch_activity(challenge_id)
         data = self._serialize_challenge(ch)
         scene = self.db.get_active_scene()
+        related, sibling_atts = self._collect_siblings_info(ch)
         data["active_scene"] = scene if (scene and scene["challenge_id"] == challenge_id) else None
+        data["related_challenges"] = related
+        data["sibling_attachments"] = sibling_atts
         data["attempts"] = self.db.list_attempts(challenge_id=challenge_id, limit=10)
         return data
 
-    def _ensure_workspace(self, ch: dict[str, Any]) -> Path:
+    def _inspect_downloaded_files(self, paths: list[str]) -> list[dict[str, Any]]:
+        info: list[dict[str, Any]] = []
+        for p_str in paths:
+            p = Path(p_str)
+            entry: dict[str, Any] = {
+                "path": str(p),
+                "name": p.name,
+                "size_bytes": p.stat().st_size if p.exists() else 0,
+            }
+            if p.exists() and p.suffix.lower() == ".zip":
+                try:
+                    with zipfile.ZipFile(p, "r") as zf:
+                        names = zf.namelist()
+                        entry["zip_members"] = names[:30]
+                        entry["zip_total_entries"] = len(names)
+                except Exception:
+                    pass
+            info.append(entry)
+        return info
+
+    def _collect_siblings_info(self, ch: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+        siblings = self.db.find_sibling_challenges(
+            int(ch["id"]), ch.get("contest_name") or "", ch.get("title") or ""
+        )
+        sibling_files: list[str] = []
+        enriched: list[dict[str, Any]] = []
+        for s in siblings:
+            local_files: list[str] = []
+            ws = s.get("workspace_path")
+            if ws:
+                att_dir = Path(ws) / "attachments"
+                if att_dir.exists():
+                    local_files = [str(f) for f in sorted(att_dir.iterdir()) if f.is_file() and not f.name.endswith(".part")]
+                    sibling_files.extend(local_files)
+            enriched.append({**s, "local_attachments": local_files})
+        return enriched, sibling_files
+
+    def _ensure_workspace(
+        self,
+        ch: dict[str, Any],
+        *,
+        downloaded_files: list[str] | None = None,
+        related_challenges: list[dict[str, Any]] | None = None,
+    ) -> Path:
         contest_dir = slugify(ch.get("contest_name") or "uncategorized", max_len=40)
         chal_dir = f"{ch['id']}-{slugify(ch.get('title') or str(ch['id']), max_len=48)}"
         ws = self.config.workspaces_dir / contest_dir / chal_dir
@@ -734,11 +796,14 @@ class BugkuService:
         (ws / "attachments").mkdir(exist_ok=True)
         self.db.update_challenge_fields(ch["id"], workspace_path=str(ws))
 
-        # Write AI-friendly CHALLENGE.md + challenge.json
         payload = self._serialize_challenge({**ch, "workspace_path": str(ws)})
+        if related_challenges:
+            payload["related_challenges"] = related_challenges
         (ws / "challenge.json").write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n"
         )
+        desc_clean = (ch.get("description") or "(无描述)").replace("\r\n", "\n").replace("\r", "\n").strip()
+        hint_clean = (ch.get("hint") or "无").replace("\r\n", "\n").replace("\r", "\n").strip()
         md_lines = [
             f"# [{ch['id']}] {ch['title']}",
             "",
@@ -746,19 +811,34 @@ class BugkuService:
             f"- **分类**: {ch.get('category') or 'Unknown'}",
             f"- **链接**: {ch.get('url')}",
             f"- **动态靶机**: {'有' if ch.get('has_scene') else '无'}",
-            f"- **附件**: {ch.get('attachment_url') or '无'}",
-            f"- **提示**: {ch.get('hint') or '无'}",
+            f"- **远端附件**: {ch.get('attachment_url') or '无'}",
+            f"- **提示**: {hint_clean}",
             "",
             "## 题目描述",
             "",
-            ch.get("description") or "(无描述)",
+            desc_clean,
             "",
         ]
+        if downloaded_files:
+            md_lines.append("## 本地已下载附件")
+            for f in downloaded_files:
+                fp = Path(f)
+                sz = fp.stat().st_size if fp.exists() else 0
+                md_lines.append(f"- `{fp.name}` ({sz} bytes) -> `{fp}`")
+            md_lines.append("")
         if payload.get("extra_links"):
             md_lines.append("## 附加链接")
             md_lines.extend(f"- {u}" for u in payload["extra_links"])
             md_lines.append("")
-        (ws / "CHALLENGE.md").write_text("\n".join(md_lines), encoding="utf-8")
+        if related_challenges:
+            md_lines.append("## 同赛事系列关联题")
+            for rel in related_challenges:
+                att_note = f" | 本地附件: {', '.join(rel['local_attachments'])}" if rel.get("local_attachments") else ""
+                md_lines.append(
+                    f"- `#{rel['id']}` {rel['title']} ({rel['status']}){att_note}"
+                )
+            md_lines.append("")
+        (ws / "CHALLENGE.md").write_text("\n".join(md_lines), encoding="utf-8", newline="\n")
         return ws
 
     # ---- Guardrail: Strictly Single Active Scene ----
@@ -979,13 +1059,18 @@ class BugkuService:
         challenge_id: int,
         *,
         worker_id: str = "default",
+        offline_only: bool = False,
         download: bool = True,
         start_env: bool = True,
         already_claimed: bool = False,
     ) -> dict[str, Any]:
         """Claim a challenge for `worker_id`: refresh detail, prep workspace, download, start scene & timer.
 
-        In parallel subagent mode, only auto-pauses other in_progress challenges owned by the SAME `worker_id`.
+        - In parallel subagent mode, only auto-pauses other in_progress challenges owned by the SAME `worker_id`.
+        - Under `offline_only=True`, if live detail reveals `has_scene=True`, defers it back to `todo` (with
+          `has_scene=1` cached) without attempting `createScene` or falsely skipping it.
+        - Solve timer starts AFTER detail fetch, download, and scene setup complete so network latency never
+          consumes the per-challenge time budget.
         """
         self.reconcile_idle()
         now = time.time()
@@ -1002,7 +1087,7 @@ class BugkuService:
             }
         if existing and existing["status"] == "skipped":
             raise BugkuError(
-                f"题目 #{challenge_id} 已因错误次数超限被跳过（{existing['wrong_attempts']} 次）。"
+                f"题目 #{challenge_id} 已因错误次数超限或规则限制被跳过（{existing['skip_reason'] or existing['wrong_attempts']}）。"
                 f"如需重做，请先执行 `bugku reset {challenge_id}`。"
             )
         if (
@@ -1042,8 +1127,25 @@ class BugkuService:
                 "already_solved": True,
                 "auto_skipped": False,
                 "worker_id": worker_id,
-                "challenge": self._serialize_challenge(ch, now=now),
+                "challenge": self._serialize_challenge(ch, now=time.time()),
                 "message": f"题目 #{challenge_id} 已是已解决状态。",
+            }
+
+        # Defer newly-discovered dynamic-scene challenges when running with --offline-only
+        if offline_only and detail.has_scene:
+            self.db.update_challenge_fields(
+                challenge_id,
+                status="todo",
+                worker_id=None,
+                active_session_start=None,
+                updated_at=time.time(),
+            )
+            return {
+                "already_solved": False,
+                "auto_skipped": False,
+                "deferred_online": True,
+                "worker_id": worker_id,
+                "message": f"题目 #{challenge_id} ({detail.title}) 包含动态靶机，已标记 has_scene=1 并留给靶机子代理。",
             }
 
         # Rule 1: Auto-skip challenges that rely on external cloud drives (网盘)
@@ -1054,27 +1156,31 @@ class BugkuService:
             extra_links=detail.extra_links,
         )
         if pan_reason:
-            skipped = self._auto_skip_challenge(challenge_id, pan_reason, now=now)
+            skipped = self._auto_skip_challenge(challenge_id, pan_reason, now=time.time())
             return {
                 "already_solved": False,
                 "worker_id": worker_id,
                 **skipped,
             }
 
-        ws = self._ensure_workspace(ch)
+        # Sibling series detection (e.g. SnakeBackdoor-2 -> SnakeBackdoor-1, IOS.2 -> IOS.1)
+        related_challenges, sibling_attachments = self._collect_siblings_info(ch)
+        desc_text = detail.description or ""
+        refs_sibling = any(
+            k in desc_text for k in ("附件同", "同.1", "同1", "同上一题", "见第一题", "与第一题", "参考第一题", "同前")
+        )
+        if not detail.attachment_url and not detail.has_scene and refs_sibling and related_challenges:
+            for sib in related_challenges:
+                if sib.get("status") == "skipped" and ("网盘" in (sib.get("skip_reason") or "")):
+                    reason = f"依赖前序题 #{sib['id']} ({sib['title']}) 的网盘附件，自动跳过"
+                    skipped = self._auto_skip_challenge(challenge_id, reason, now=time.time())
+                    return {
+                        "already_solved": False,
+                        "worker_id": worker_id,
+                        **skipped,
+                    }
 
-        # Start/resume timer
-        update_fields: dict[str, Any] = {
-            "status": "in_progress",
-            "worker_id": worker_id,
-            "last_activity_at": now,
-            "updated_at": now,
-        }
-        if ch["active_session_start"] is None:
-            update_fields["active_session_start"] = now
-        if ch["started_at"] is None:
-            update_fields["started_at"] = now
-        self.db.update_challenge_fields(challenge_id, **update_fields)
+        ws = self._ensure_workspace(ch, related_challenges=related_challenges)
 
         downloaded_files: list[str] = []
         download_warning: str | None = None
@@ -1092,6 +1198,14 @@ class BugkuService:
                 raise
             except Exception as exc:
                 download_warning = str(exc)
+        elif not ch.get("attachment_url") and not ch.get("has_scene") and not detail.extra_links:
+            if sibling_attachments:
+                download_warning = (
+                    f"本题无独立附件，已自动关联同系列兄弟题本地附件: {', '.join(sibling_attachments)}"
+                )
+            elif related_challenges:
+                sib_ids = ", ".join(f"#{r['id']}({r['title']})" for r in related_challenges[:3])
+                download_warning = f"本题无独立附件，可能共用同系列前序题附件：{sib_ids}"
 
         scene_result: dict[str, Any] | None = None
         scene_warning: str | None = None
@@ -1116,23 +1230,48 @@ class BugkuService:
             except Exception as exc:
                 scene_warning = str(exc)
 
+        # Stamp solve timer AFTER detail fetch, attachment download, and scene start finish!
+        ready_ts = time.time()
+        fresh_before = self.db.get_challenge(challenge_id)
+        assert fresh_before is not None
+        acc_existing = float(fresh_before.get("accumulated_sec") or 0.0)
+        update_fields: dict[str, Any] = {
+            "status": "in_progress",
+            "worker_id": worker_id,
+            "active_session_start": ready_ts,
+            "last_activity_at": ready_ts,
+            "updated_at": ready_ts,
+        }
+        if acc_existing == 0.0:
+            update_fields["started_at"] = ready_ts
+        self.db.update_challenge_fields(challenge_id, **update_fields)
+
         fresh = self.db.get_challenge(challenge_id)
         assert fresh is not None
+        # Refresh CHALLENGE.md / challenge.json with final downloaded file list & related challenges
+        ws = self._ensure_workspace(
+            fresh,
+            downloaded_files=downloaded_files,
+            related_challenges=related_challenges,
+        )
         self.db.log_event(
             "start",
             f"[{worker_id}] 开始做题 #{challenge_id} ({fresh['title']}) [{fresh['contest_name']} / {fresh['category']}]",
             challenge_id=challenge_id,
             details={"worker_id": worker_id, "workspace": str(ws), "downloaded": downloaded_files},
-            now=now,
+            now=ready_ts,
         )
         cur_scene = self.db.get_active_scene()
         return {
             "already_solved": False,
             "auto_skipped": False,
             "worker_id": worker_id,
-            "challenge": self._serialize_challenge(fresh, now=now),
+            "challenge": self._serialize_challenge(fresh, now=ready_ts),
             "workspace_path": str(ws),
             "downloaded_files": downloaded_files,
+            "downloaded_files_info": self._inspect_downloaded_files(downloaded_files),
+            "related_challenges": related_challenges,
+            "sibling_attachments": sibling_attachments,
             "download_warning": download_warning,
             "scene": cur_scene if (cur_scene and cur_scene["challenge_id"] == challenge_id) else None,
             "scene_result": scene_result,

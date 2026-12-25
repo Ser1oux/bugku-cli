@@ -795,3 +795,38 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute("SELECT * FROM challenges").fetchall()
             return [dict(r) for r in rows]
+
+    def find_sibling_challenges(
+        self, challenge_id: int, contest_name: str, title: str
+    ) -> list[dict[str, Any]]:
+        """Find sibling series challenges in the same contest (e.g. IOS.1/IOS.2, SnakeBackdoor-1/2)."""
+        import re
+
+        if not contest_name or not title:
+            return []
+        m = re.match(r"^(.+?)(?:[-_.\s]+)(\d+)$", title.strip())
+        if not m:
+            return []
+        prefix = m.group(1).strip()
+        if len(prefix) < 2:
+            return []
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, title, status, skip_reason, attachment_url, workspace_path, solves_count
+                FROM challenges
+                WHERE contest_name = ? AND id != ?
+                ORDER BY id ASC
+                """,
+                (contest_name, challenge_id),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        pref_low = prefix.lower()
+        for r in rows:
+            t = (r["title"] or "").strip()
+            m2 = re.match(r"^(.+?)(?:[-_.\s]+)(\d+)$", t)
+            if m2 and m2.group(1).strip().lower() == pref_low:
+                out.append(dict(r))
+            elif t.lower() == pref_low:
+                out.append(dict(r))
+        return out

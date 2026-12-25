@@ -484,13 +484,17 @@ def test_error_token_auto_retry_and_not_counted_as_wrong(tmp_path: Path) -> None
             return httpx.Response(200, json={"code": 0, "msg": "Error Token"})
         return httpx.Response(200, json={"code": 1, "msg": "恭喜您，回答正确！"})
 
+    from bugku_cli.config import save_auth_data
+
+    save_auth_data(
+        cfg_fast.auth_path,
+        {"cookies": {"PHPSESSID": "sess1", "X-CSRF-TOKEN": "stale_token_1"}, "auth_version": 1},
+    )
     client = BugkuClient(cfg_fast)
     client._client = httpx.Client(
         base_url="https://ctf.bugku.com",
         transport=httpx.MockTransport(handler),
     )
-    client._cookies = {"PHPSESSID": "sess1", "X-CSRF-TOKEN": "stale_token_1"}
-    client._client.cookies.set("X-CSRF-TOKEN", "stale_token_1", domain="ctf.bugku.com", path="/")
 
     res = client.submit_flag(500, "flag{real}")
     assert res["code"] == 1
@@ -640,6 +644,147 @@ def test_auto_skip_cloud_drive_broken_scene_timeout_and_min_solves(tmp_path: Pat
     res_dup = svc.start_challenge(221, worker_id="sub-1")
     assert res_dup["already_solved"] is True
     assert svc.db.atomic_claim_next(worker_id="sub-3", min_solves=1) is None
+
+
+def test_offline_deferral_sibling_linking_and_post_download_timer(tmp_path: Path) -> None:
+    cfg = AppConfig.load(root_dir=tmp_path)
+
+    class DogfoodOptClient(FakeBugkuClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.scene_create_calls: list[int] = []
+            # 443: MISC challenge whose detail unexpectedly has has_scene=True
+            self.details[443] = ChallengeDetail(
+                id=443, title="HiddenScene", contest_name="HackINI-2023", contest_tag_id=1,
+                category="MISC", author="a", score=100, coin=0, solves_count=900, hint="",
+                description="actually online", has_scene=True, attachment_url=None,
+                extra_links=[], remote_solved=False, scene=None,
+            )
+            # 1771 & 1772: IOS.1 (Baidu pan) and IOS.2 ("附件同.1题")
+            self.details[1771] = ChallengeDetail(
+                id=1771, title="IOS.1", contest_name="陇剑杯-2021", contest_tag_id=2,
+                category="MISC", author="a", score=100, coin=0, solves_count=850, hint="",
+                description="链接 https://pan.baidu.com/s/1abc 提取码 bugk",
+                has_scene=False, attachment_url=None,
+                extra_links=["https://pan.baidu.com/s/1abc"], remote_solved=False, scene=None,
+            )
+            self.details[1772] = ChallengeDetail(
+                id=1772, title="IOS.2", contest_name="陇剑杯-2021", contest_tag_id=2,
+                category="MISC", author="a", score=100, coin=0, solves_count=840, hint="",
+                description="附件同.1题\r\n找flag", has_scene=False, attachment_url=None,
+                extra_links=[], remote_solved=False, scene=None,
+            )
+            # 3005 & 3006: SnakeBackdoor-1 (has attachment) and SnakeBackdoor-2 (shares attachment)
+            self.details[3005] = ChallengeDetail(
+                id=3005, title="SnakeBackdoor-1", contest_name="CISCN-2025", contest_tag_id=3,
+                category="MISC", author="a", score=100, coin=0, solves_count=800, hint="",
+                description="part 1\r\nline 2", has_scene=False,
+                attachment_url="https://ctf.bugku.com/attachment/download/file/3005.html",
+                extra_links=[], remote_solved=False, scene=None,
+            )
+            self.details[3006] = ChallengeDetail(
+                id=3006, title="SnakeBackdoor-2", contest_name="CISCN-2025", contest_tag_id=3,
+                category="MISC", author="a", score=100, coin=0, solves_count=790, hint="",
+                description="part 2 no direct attachment", has_scene=False,
+                attachment_url=None, extra_links=[], remote_solved=False, scene=None,
+            )
+
+        def create_scene(self, challenge_id: int) -> dict[str, Any]:
+            self.scene_create_calls.append(challenge_id)
+            return super().create_scene(challenge_id)
+
+        def download_attachment(self, url: str, dest_dir: Path) -> Path:
+            import zipfile
+
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            out = dest_dir / "pack.zip"
+            with zipfile.ZipFile(out, "w") as zf:
+                zf.writestr("attack.pcap", b"dummy")
+            time.sleep(0.15)
+            return out
+
+    fake = DogfoodOptClient()
+    svc = BugkuService(cfg, client=fake)  # type: ignore[arg-type]
+    for cid in (443, 1771, 1772, 3005, 3006):
+        d = fake.details[cid]
+        svc.db.upsert_challenge_summary(
+            challenge_id=cid, title=d.title, gid=2, contest_name=d.contest_name,
+            contest_tag_id=d.contest_tag_id, category=d.category, tid=4, score=100, coin=0,
+            solves_count=d.solves_count or 0,
+            url=f"https://ctf.bugku.com/challenges/detail/id/{cid}.html",
+            remote_solved=False,
+        )
+
+    # claim_next_and_start with offline_only=True must:
+    # 1. Defer #443 back to todo (with has_scene=1 cached) WITHOUT calling create_scene
+    # 2. Auto-skip #1771 (Baidu pan) AND cascade auto-skip #1772 ("附件同.1题")
+    # 3. Land cleanly on #3005 with zip_members preview, LF CHALLENGE.md, and fresh 0s timer!
+    r1 = svc.claim_next_and_start(worker_id="sub-1", offline_only=True)
+    assert r1["challenge"]["id"] == 3005
+    assert fake.scene_create_calls == []
+    c443 = svc.db.get_challenge(443)
+    assert c443 is not None and c443["status"] == "todo" and c443["has_scene"] == 1
+    assert svc.db.get_challenge(1771)["status"] == "skipped"  # type: ignore[index]
+    assert svc.db.get_challenge(1772)["status"] == "skipped"  # type: ignore[index]
+    assert r1["challenge"]["elapsed_sec"] == 0.0
+    assert r1["downloaded_files_info"][0]["zip_members"] == ["attack.pcap"]
+    md_raw = (Path(r1["workspace_path"]) / "CHALLENGE.md").read_bytes()
+    assert b"\r\r\n" not in md_raw and b"pack.zip" in md_raw
+
+    # Next offline claim lands on #3006 and automatically surfaces sibling #3005's local attachment!
+    r2 = svc.claim_next_and_start(worker_id="sub-2", offline_only=True)
+    assert r2["challenge"]["id"] == 3006
+    assert len(r2["sibling_attachments"]) == 1
+    assert r2["sibling_attachments"][0].endswith("pack.zip")
+    assert r2["related_challenges"][0]["id"] == 3005
+
+
+def test_auth_version_prevents_stale_worker_clobbering_fresh_login(tmp_path: Path) -> None:
+    from bugku_cli.bugku_client import BugkuClient
+    from bugku_cli.config import load_auth_data, save_auth_data
+    from bugku_cli.db import Database
+
+    cfg = AppConfig.load(root_dir=tmp_path)
+    db = Database(cfg.db_path)
+
+    # Initial login session (auth_version=1)
+    save_auth_data(
+        cfg.auth_path,
+        {"cookies": {"PHPSESSID": "old_sess", "X-CSRF-TOKEN": "old_tok"}, "auth_version": 1},
+    )
+    stale_worker = BugkuClient(cfg, db=db)
+    assert stale_worker._auth_version == 1
+
+    # Another process performs a fresh login (auth_version=2, new PHPSESSID)
+    save_auth_data(
+        cfg.auth_path,
+        {"cookies": {"PHPSESSID": "new_sess_v2", "autoLogin": "fresh_auto", "X-CSRF-TOKEN": "new_tok"}, "auth_version": 2},
+    )
+
+    # Stale worker calls _persist_cookies() with its old in-memory jar -> MUST NOT clobber new_sess_v2!
+    stale_worker._persist_cookies()
+    on_disk = load_auth_data(cfg.auth_path)
+    assert on_disk["auth_version"] == 2
+    assert on_disk["cookies"]["PHPSESSID"] == "new_sess_v2"
+    assert on_disk["cookies"]["autoLogin"] == "fresh_auto"
+    assert stale_worker._cookies["PHPSESSID"] == "new_sess_v2"
+
+    # Logged-in HTML with only <img alt="avatar"> must still set auth_verified="1" and NOT store "avatar"
+    logged_in_html = '<div class="header-body-right"><ul class="navbar-nav"><a href="/user/info/id/9.html"><img alt="avatar"/></a></ul></div>'
+    res = stale_worker._parse_auth_from_html(logged_in_html, fallback_username="tester01")
+    assert res["authenticated"] is True
+    assert res["username"] == "tester01"
+    assert db.get_meta("auth_verified") == "1"
+
+    # Logged-out HTML must set auth_verified="0" and clear account_username
+    logged_out_html = '<div class="header-body-right"><a href="/login.html">登录</a></div>'
+    res2 = stale_worker._parse_auth_from_html(logged_out_html)
+    assert res2["authenticated"] is False
+    assert db.get_meta("auth_verified") == "0"
+    assert db.get_meta("account_username") == ""
+    stale_worker.close()
+
+
 
 
 

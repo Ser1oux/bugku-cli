@@ -82,10 +82,17 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     def api_overview() -> dict[str, Any]:
         svc = get_svc()
         try:
+            meta = svc.db.get_all_meta()
+            if meta.get("auth_verified") is None and cfg.auth_path.exists():
+                try:
+                    svc.auth_status()
+                    meta = svc.db.get_all_meta()
+                except Exception:
+                    pass
             stats = svc.get_stats()
             stats["sync_state"] = dict(sync_state)
             stats["root_dir"] = str(cfg.root_dir)
-            stats["is_logged_in"] = bool(stats.get("account_username"))
+            stats["is_logged_in"] = meta.get("auth_verified") == "1"
             return stats
         finally:
             svc.close()

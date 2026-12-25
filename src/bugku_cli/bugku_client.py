@@ -415,7 +415,7 @@ def parse_challenge_detail_html(
         elif label == "描述":
             desc_div = row.find("div")
             if desc_div:
-                # Preserve links inside description
+                # Preserve links inside description (both <a> tags and plain-text URLs)
                 for a in desc_div.select("a[href]"):
                     href = a.get("href") or ""
                     if href.startswith(("http://", "https://")) and href not in extra_links:
@@ -423,6 +423,10 @@ def parse_challenge_detail_html(
                 description = desc_div.get_text("\n", strip=True)
             else:
                 description = row.get_text("\n", strip=True).replace(label_el.get_text(strip=True), "", 1).strip(" :：")
+            description = description.replace("\r\n", "\n").replace("\r", "\n")
+            for u in re.findall(r"https?://[^\s<>'\"）\)]+", description):
+                if u not in extra_links:
+                    extra_links.append(u)
         elif label == "其他":
             for a in row.select("a[href]"):
                 href = (a.get("href") or "").strip()
@@ -561,6 +565,7 @@ class BugkuClient:
         self.db = db
         self._last_request_ts = 0.0
         self._cookies: dict[str, str] = {}
+        self._auth_version: int = 0
         self._load_cookies()
         jar = httpx.Cookies()
         for k, v in self._cookies.items():
@@ -588,31 +593,35 @@ class BugkuClient:
 
     def _load_cookies(self) -> None:
         auth = load_auth_data(self.config.auth_path)
+        self._auth_version = int(auth.get("auth_version") or 0)
         cookies = auth.get("cookies")
         if isinstance(cookies, dict):
-            self._cookies = {str(k): str(v) for k, v in cookies.items()}
+            self._cookies = {
+                str(k): str(v)
+                for k, v in cookies.items()
+                if v is not None and str(v) != "deleted"
+            }
         elif isinstance(auth.get("cookie_header"), str):
             self._cookies = parse_cookie_header(auth["cookie_header"])
+        else:
+            self._cookies = {}
 
     def _reload_cookies_into_client(self) -> None:
-        """Reload the latest cookies from disk (picks up CSRF tokens rotated by sibling workers)."""
+        """Reload the latest cookies from disk (picks up fresh logins & CSRF tokens from sibling workers)."""
         self._load_cookies()
-        if not self._cookies:
-            return
         self._client.cookies.clear()
         for k, v in self._cookies.items():
             self._client.cookies.set(k, v, domain="ctf.bugku.com", path="/")
 
     @contextmanager
     def _http_lock(self, timeout_sec: float = 45.0) -> Iterator[None]:
-        """Cross-process lock so parallel subagents don't rotate X-CSRF-TOKEN mid-AJAX."""
+        """Cross-process lock so parallel subagents don't rotate X-CSRF-TOKEN or clobber auth.json."""
         lock_path = self.config.data_dir / "bugku_http.lock"
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         fp = open(lock_path, "a+b")
         locked = False
         deadline = time.time() + timeout_sec
         try:
-            # Ensure at least 1 byte exists for msvcrt.locking
             fp.seek(0, os.SEEK_END)
             if fp.tell() == 0:
                 fp.write(b"\0")
@@ -644,18 +653,30 @@ class BugkuClient:
             fp.close()
 
     def _persist_cookies(self) -> None:
-        # Merge on top of latest on-disk cookies so we never lose session keys
+        """Persist only non-stale cookie updates (never overwrite a newer login's session cookies)."""
         disk = load_auth_data(self.config.auth_path)
+        disk_ver = int(disk.get("auth_version") or 0)
+        if disk_ver > self._auth_version:
+            # Another process logged in more recently — adopt its cookies instead of overwriting!
+            self._reload_cookies_into_client()
+            return
         merged: dict[str, str] = {}
         if isinstance(disk.get("cookies"), dict):
-            merged.update({str(k): str(v) for k, v in disk["cookies"].items()})
-        merged.update(self._cookies)
+            merged.update(
+                {
+                    str(k): str(v)
+                    for k, v in disk["cookies"].items()
+                    if v is not None and str(v) != "deleted"
+                }
+            )
+        # Only update CSRF/session tokens that are actively present in the live cookie jar
         for cookie in self._client.cookies.jar:
-            if cookie.value is not None:
+            if cookie.value is not None and cookie.value != "deleted":
                 merged[cookie.name] = cookie.value
         self._cookies = merged
         if disk or merged:
             disk["cookies"] = merged
+            disk["auth_version"] = disk_ver
             disk["updated_at"] = time.time()
             save_auth_data(self.config.auth_path, disk)
 
@@ -724,8 +745,16 @@ class BugkuClient:
     def _get(self, path: str, *, params: dict[str, Any] | None = None, follow_redirects: bool = True) -> httpx.Response:
         with self._http_lock():
             self._reload_cookies_into_client()
-            self._throttle()
-            resp = self._client.get(path, params=params, follow_redirects=follow_redirects)
+            resp: httpx.Response | None = None
+            for attempt in range(3):
+                self._throttle()
+                resp = self._client.get(path, params=params, follow_redirects=follow_redirects)
+                if resp.status_code in (502, 503, 504, 520, 521, 522, 523, 524, 525, 526) and attempt < 2:
+                    time.sleep(1.2 * (attempt + 1))
+                    continue
+                break
+            assert resp is not None
+            self._apply_response_csrf(resp)
             self._persist_cookies()
             return resp
 
@@ -755,11 +784,15 @@ class BugkuClient:
                 headers = {
                     "X-CSRF-TOKEN": token,
                     "X-Requested-With": "XMLHttpRequest",
+                    "Origin": self.config.base_url,
                     "Accept": "application/json, text/javascript, */*; q=0.01",
                     "Referer": urljoin(self.config.base_url, ref_path),
                 }
                 self._throttle()
                 resp = self._client.request(method, path, data=data, headers=headers)
+                if resp.status_code in (502, 503, 504, 520, 521, 522, 523, 524, 525, 526) and attempt + 1 < max_token_retries:
+                    time.sleep(1.2 * (attempt + 1))
+                    continue
                 self._apply_response_csrf(resp)
                 self._persist_cookies()
                 if "/login" in str(resp.url):
@@ -834,10 +867,8 @@ class BugkuClient:
             base_url=self.config.base_url,
             headers={
                 "User-Agent": USER_AGENT,
-                "Accept": "application/json, text/javascript, */*; q=0.01",
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-                "X-Requested-With": "XMLHttpRequest",
-                "Referer": urljoin(self.config.base_url, "/login.html"),
             },
             cookies=jar,
             follow_redirects=True,
@@ -850,11 +881,34 @@ class BugkuClient:
             }
             if autologin:
                 form_data["autologin"] = "1"
-            resp = tmp.post(
-                "/login/check.html?from=null",
-                data=form_data,
-                headers={"X-CSRF-TOKEN": csrf},
-            )
+
+            ajax_headers = {
+                "Accept": "application/json, text/javascript, */*; q=0.01",
+                "X-Requested-With": "XMLHttpRequest",
+                "X-CSRF-TOKEN": csrf,
+                "Origin": self.config.base_url,
+                "Referer": urljoin(self.config.base_url, "/login.html"),
+                "Sec-Fetch-Site": "same-origin",
+                "Sec-Fetch-Mode": "cors",
+                "Sec-Fetch-Dest": "empty",
+            }
+            resp: httpx.Response | None = None
+            for attempt in range(3):
+                resp = tmp.post(
+                    "/login/check.html?from=null",
+                    data=form_data,
+                    headers=ajax_headers,
+                )
+                # EdgeOne / CDN transient origin errors (502/503/504/520-526) -> retry cleanly
+                if resp.status_code in (502, 503, 504, 520, 521, 522, 523, 524, 525, 526) and attempt < 2:
+                    time.sleep(1.2 * (attempt + 1))
+                    continue
+                break
+            assert resp is not None
+            if resp.status_code in (502, 503, 504, 520, 521, 522, 523, 524, 525, 526):
+                raise BugkuError(
+                    f"Bugku 节点/CDN 临时异常（HTTP {resp.status_code}），请 2 秒后重试，或切到「粘贴 Cookie」登录。"
+                )
             try:
                 payload = resp.json()
             except Exception as exc:
@@ -869,25 +923,40 @@ class BugkuClient:
                     "message": str(payload.get("msg") or "登录失败，请检查账号、密码或验证码"),
                 }
 
-            merged = dict(session_cookies)
-            for c in tmp.cookies.jar:
-                if c.value is not None:
-                    merged[c.name] = c.value
+            # Follow Bugku's post-login redirect URL inside the same session so cookies finalize cleanly
+            redir_url = str(payload.get("url") or "").strip()
+            if redir_url and redir_url.startswith("/"):
+                try:
+                    tmp.get(redir_url)
+                except Exception:
+                    pass
+            # Also visit challenges page inside the same login client to verify immediately & get fresh CSRF
+            verify_resp = tmp.get(f"/challenges/index/gid/{self.config.gid}.html")
 
-        # Apply new cookies to main client & persist
-        self._cookies = merged
-        self._client.cookies.clear()
-        for k, v in merged.items():
-            self._client.cookies.set(k, v, domain="ctf.bugku.com", path="/")
-        save_auth_data(
-            self.config.auth_path,
-            {"cookies": merged, "updated_at": time.time()},
-        )
-        check = self.check_auth()
-        if not check.get("username") or check.get("username") == "(已登录)":
-            check["username"] = username.strip()
-            if self.db is not None:
-                self.db.set_meta("account_username", username.strip())
+            merged: dict[str, str] = {}
+            for c in tmp.cookies.jar:
+                if c.value is not None and c.value != "deleted":
+                    merged[c.name] = c.value
+            for k, v in session_cookies.items():
+                if k not in merged and v and v != "deleted":
+                    merged[k] = v
+
+        # Atomically replace auth.json under _http_lock and bump auth_version so no sibling worker can clobber it
+        with self._http_lock():
+            disk = load_auth_data(self.config.auth_path)
+            new_ver = int(disk.get("auth_version") or 0) + 1
+            self._auth_version = new_ver
+            self._cookies = merged
+            self._client.cookies.clear()
+            for k, v in merged.items():
+                self._client.cookies.set(k, v, domain="ctf.bugku.com", path="/")
+            save_auth_data(
+                self.config.auth_path,
+                {"cookies": merged, "auth_version": new_ver, "updated_at": time.time()},
+            )
+
+        # Verify login status directly from verify_resp (and sync meta ONLY if actually authenticated!)
+        check = self._parse_auth_from_html(verify_resp.text, fallback_username=username.strip())
         check["login_msg"] = str(payload.get("msg") or "登录成功")
         return check
 
@@ -895,78 +964,109 @@ class BugkuClient:
         parsed = parse_cookie_header(cookie_str)
         if not parsed:
             raise BugkuError("未能从输入中解析出任何 Cookie 键值对。")
-        self._cookies = parsed
-        self._client.cookies.clear()
-        for k, v in parsed.items():
-            self._client.cookies.set(k, v, domain="ctf.bugku.com", path="/")
-        save_auth_data(
-            self.config.auth_path,
-            {"cookies": parsed, "updated_at": time.time()},
-        )
+        with self._http_lock():
+            disk = load_auth_data(self.config.auth_path)
+            new_ver = int(disk.get("auth_version") or 0) + 1
+            self._auth_version = new_ver
+            self._cookies = parsed
+            self._client.cookies.clear()
+            for k, v in parsed.items():
+                self._client.cookies.set(k, v, domain="ctf.bugku.com", path="/")
+            save_auth_data(
+                self.config.auth_path,
+                {"cookies": parsed, "auth_version": new_ver, "updated_at": time.time()},
+            )
         return self.check_auth()
 
-    def check_auth(self) -> dict[str, Any]:
-        if not self._cookies:
-            return {"authenticated": False, "username": None, "message": "未登录（未配置凭据）"}
-        # /challenges/index/gid/2.html always returns 200 and clearly renders login buttons vs user menu
-        resp = self._get(f"/challenges/index/gid/{self.config.gid}.html", follow_redirects=True)
-        if resp.status_code != 200 or "/login" in str(resp.url):
-            return {
-                "authenticated": False,
-                "username": None,
-                "message": f"登录态无效或已过期（HTTP {resp.status_code}）",
-            }
-        soup = BeautifulSoup(resp.text, "lxml")
+    def _parse_auth_from_html(
+        self, html: str, *, fallback_username: str | None = None
+    ) -> dict[str, Any]:
+        soup = BeautifulSoup(html, "lxml")
         header_right = soup.select_one(".header-body-right")
         if header_right is not None:
             has_login_btn = header_right.select_one("a[href*='/login.html']") is not None
             has_reg_btn = header_right.select_one("a[href*='/reg.html']") is not None
             if has_login_btn or has_reg_btn:
+                if self.db is not None:
+                    self.db.set_meta("auth_verified", "0")
+                    self.db.set_meta("account_username", "")
                 return {
                     "authenticated": False,
                     "username": None,
                     "message": "当前未登录（登录态已过期或 Cookie 无效）",
                 }
-            # Logged in! Try extracting username from user dropdown / profile link
+            # Logged in! Extract real display name (ignoring generic avatar/logo alt text)
             username = None
             for sel in [
+                "a[data-sidebar-target='#user-menu'] span",
                 "a[href*='/user/info']",
                 ".dropdown-menu .dropdown-header",
+                ".dropdown-menu h6",
                 ".dropdown-menu .text-center",
                 "figure.avatar[title]",
-                "img[alt]",
             ]:
                 el = header_right.select_one(sel)
                 if el:
-                    txt = (el.get("title") or el.get("alt") or el.get_text(" ", strip=True) or "").strip()
+                    txt = (el.get_text(" ", strip=True) or el.get("title") or "").strip()
                     if (
                         txt
                         and txt.lower() not in ("avatar", "logo", "user")
-                        and txt not in ("夜间模式", "日间模式", "退出", "退出登录", "登录", "注册")
+                        and txt not in ("夜间模式", "日间模式", "退出", "退出登录", "登录", "注册", "个人中心")
                         and len(txt) <= 64
                     ):
                         username = txt
                         break
-            if self.db is not None and username:
-                self.db.set_meta("account_username", username)
+            cached_name = self.db.get_meta("account_username") if self.db else None
+            if cached_name and cached_name.lower() in ("avatar", "logo", "user"):
+                cached_name = None
+            resolved_name = username or fallback_username or cached_name or "(已登录)"
+            if self.db is not None:
+                self.db.set_meta("auth_verified", "1")
+                self.db.set_meta("account_username", resolved_name)
             return {
                 "authenticated": True,
-                "username": username or (self.db.get_meta("account_username") if self.db else None) or "(已登录)",
+                "username": resolved_name,
                 "message": "登录态有效",
             }
 
-        # Fallback: check for logout link anywhere
         if soup.select_one("a[href*='logout']") is not None:
+            cached_name = self.db.get_meta("account_username") if self.db else None
+            resolved_name = fallback_username or (
+                cached_name if cached_name and cached_name.lower() not in ("avatar", "logo", "user") else None
+            ) or "(已登录)"
+            if self.db is not None:
+                self.db.set_meta("auth_verified", "1")
+                self.db.set_meta("account_username", resolved_name)
             return {
                 "authenticated": True,
-                "username": (self.db.get_meta("account_username") if self.db else None) or "(已登录)",
+                "username": resolved_name,
                 "message": "登录态有效",
             }
+        if self.db is not None:
+            self.db.set_meta("auth_verified", "0")
         return {
             "authenticated": False,
             "username": None,
             "message": "未能确认登录状态，请重新登录",
         }
+
+    def check_auth(self) -> dict[str, Any]:
+        self._load_cookies()
+        if not self._cookies:
+            if self.db is not None:
+                self.db.set_meta("auth_verified", "0")
+                self.db.set_meta("account_username", "")
+            return {"authenticated": False, "username": None, "message": "未登录（未配置凭据）"}
+        resp = self._get(f"/challenges/index/gid/{self.config.gid}.html", follow_redirects=True)
+        if resp.status_code != 200 or "/login" in str(resp.url):
+            if self.db is not None:
+                self.db.set_meta("auth_verified", "0")
+            return {
+                "authenticated": False,
+                "username": None,
+                "message": f"登录态无效或已过期（HTTP {resp.status_code}）",
+            }
+        return self._parse_auth_from_html(resp.text)
 
     # ---- Challenge List & Sync ----
 
@@ -1051,61 +1151,144 @@ class BugkuClient:
             referer=f"/challenges/detail/id/{challenge_id}.html",
         )
 
-    # ---- Attachment Download ----
+    # ---- Attachment Download (Lock-free streaming + .part atomic staging + Range resume) ----
 
-    def download_attachment(self, url: str, dest_dir: Path) -> Path:
+    def download_attachment(
+        self,
+        url: str,
+        dest_dir: Path,
+        *,
+        max_retries: int = 3,
+        read_timeout_sec: float = 20.0,
+    ) -> Path:
+        """Download attachment WITHOUT holding _http_lock during body streaming.
+
+        Uses atomic `.part` staging, `Content-Length` verification, and HTTP `Range` resume on
+        mid-stream disconnects so slow/large files never block parallel subagents or leave truncated files.
+        """
         dest_dir.mkdir(parents=True, exist_ok=True)
-        with self._http_lock():
+        # Snapshot latest cookies briefly (do NOT hold _http_lock during multi-second file transfer!)
+        with self._http_lock(timeout_sec=5.0):
             self._reload_cookies_into_client()
-            self._throttle()
-            with self._client.stream(
-                "GET",
-                url,
-                headers={"Referer": urljoin(self.config.base_url, "/challenges/index/gid/2.html")},
-                follow_redirects=True,
-            ) as resp:
-                if resp.status_code >= 400:
-                    raise BugkuError(f"下载附件失败（HTTP {resp.status_code}）: {url}")
-                final_url = str(resp.url)
-                final_lower = final_url.lower()
-                for dom in CLOUD_DRIVE_DOMAINS:
-                    if dom in final_lower:
-                        raise CloudDriveRequiredError(f"附件重定向到外部网盘（{dom}），自动跳过")
-                ctype = resp.headers.get("content-type", "").lower()
-                if "text/html" in ctype:
-                    if "/login" in final_lower:
-                        raise AuthRequiredError("下载附件需要登录，请先登录 Bugku。")
-                    # Inspect HTML body in case Bugku renders a cloud-drive jump page instead of a file
-                    preview_bytes = b""
-                    for chunk in resp.iter_bytes():
-                        preview_bytes += chunk
-                        if len(preview_bytes) >= 16384:
-                            break
-                    preview_text = preview_bytes.decode("utf-8", "ignore")
-                    pan_reason = detect_cloud_drive(description=preview_text)
-                    if pan_reason:
-                        raise CloudDriveRequiredError(pan_reason)
-                    raise BugkuError(f"附件下载返回 HTML 页面而非文件（可能已失效或需手动下载）: {final_url}")
+            cookie_snapshot = dict(self._cookies)
 
-                # Determine filename from Content-Disposition or final URL
-                filename = None
-                cd = resp.headers.get("content-disposition", "")
-                m_star = re.search(r"filename\*\s*=\s*UTF-8''([^;\r\n]+)", cd, re.I)
-                if m_star:
-                    filename = unquote(m_star.group(1)).strip().strip('"')
-                else:
-                    m_fn = re.search(r'filename\s*=\s*"?([^";\r\n]+)"?', cd, re.I)
-                    if m_fn:
-                        filename = unquote(m_fn.group(1)).strip().strip('"')
-                if not filename:
-                    tail = Path(unquote(resp.url.path)).name
-                    filename = tail or "attachment.bin"
-                # Sanitize filename for Windows
-                filename = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", filename).strip(" .") or "attachment.bin"
+        jar = httpx.Cookies()
+        for k, v in cookie_snapshot.items():
+            jar.set(k, v, domain="ctf.bugku.com", path="/")
 
-                target = dest_dir / filename
-                with target.open("wb") as fp:
-                    for chunk in resp.iter_bytes():
-                        fp.write(chunk)
-            self._persist_cookies()
-            return target
+        timeout = httpx.Timeout(connect=15.0, read=read_timeout_sec, write=15.0, pool=15.0)
+        part_path: Path | None = None
+        target_path: Path | None = None
+        expected_total: int | None = None
+        last_err: Exception | None = None
+
+        with httpx.Client(
+            base_url=self.config.base_url,
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                "Referer": urljoin(self.config.base_url, "/challenges/index/gid/2.html"),
+            },
+            cookies=jar,
+            follow_redirects=True,
+            timeout=timeout,
+        ) as dl_client:
+            for attempt in range(max_retries):
+                req_headers: dict[str, str] = {}
+                existing_bytes = part_path.stat().st_size if (part_path and part_path.exists()) else 0
+                if existing_bytes > 0:
+                    req_headers["Range"] = f"bytes={existing_bytes}-"
+                try:
+                    with dl_client.stream("GET", url, headers=req_headers) as resp:
+                        if resp.status_code == 416 and part_path and target_path and part_path.exists():
+                            # Range already complete
+                            os.replace(part_path, target_path)
+                            return target_path
+                        if resp.status_code >= 400:
+                            raise BugkuError(f"下载附件失败（HTTP {resp.status_code}）: {url}")
+
+                        final_url = str(resp.url)
+                        final_lower = final_url.lower()
+                        for dom in CLOUD_DRIVE_DOMAINS:
+                            if dom in final_lower:
+                                raise CloudDriveRequiredError(f"附件重定向到外部网盘（{dom}），自动跳过")
+                        ctype = resp.headers.get("content-type", "").lower()
+                        if "text/html" in ctype:
+                            if "/login" in final_lower:
+                                raise AuthRequiredError("下载附件需要登录，请先登录 Bugku。")
+                            preview_bytes = b""
+                            for chunk in resp.iter_bytes():
+                                preview_bytes += chunk
+                                if len(preview_bytes) >= 16384:
+                                    break
+                            preview_text = preview_bytes.decode("utf-8", "ignore")
+                            pan_reason = detect_cloud_drive(description=preview_text)
+                            if pan_reason:
+                                raise CloudDriveRequiredError(pan_reason)
+                            raise BugkuError(
+                                f"附件下载返回 HTML 页面而非文件（可能已失效或需手动下载）: {final_url}"
+                            )
+
+                        # Determine canonical filename on first response
+                        if target_path is None:
+                            filename = None
+                            cd = resp.headers.get("content-disposition", "")
+                            m_star = re.search(r"filename\*\s*=\s*UTF-8''([^;\r\n]+)", cd, re.I)
+                            if m_star:
+                                filename = unquote(m_star.group(1)).strip().strip('"')
+                            else:
+                                m_fn = re.search(r'filename\s*=\s*"?([^";\r\n]+)"?', cd, re.I)
+                                if m_fn:
+                                    filename = unquote(m_fn.group(1)).strip().strip('"')
+                            if not filename:
+                                tail = Path(unquote(resp.url.path)).name
+                                filename = tail or "attachment.bin"
+                            filename = (
+                                re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", filename).strip(" .")
+                                or "attachment.bin"
+                            )
+                            target_path = dest_dir / filename
+                            part_path = dest_dir / f"{filename}.part"
+
+                        # Compute expected total length & open mode (append on 206, truncate on 200)
+                        is_partial = resp.status_code == 206 and existing_bytes > 0
+                        if is_partial:
+                            cr = resp.headers.get("content-range", "")
+                            m_tot = re.search(r"/(\d+)$", cr)
+                            if m_tot:
+                                expected_total = int(m_tot.group(1))
+                        else:
+                            cl = resp.headers.get("content-length")
+                            if cl and cl.isdigit():
+                                expected_total = int(cl)
+
+                        assert part_path is not None
+                        mode = "ab" if is_partial else "wb"
+                        with part_path.open(mode) as fp:
+                            for chunk in resp.iter_bytes(chunk_size=65536):
+                                if chunk:
+                                    fp.write(chunk)
+
+                    # Verify completeness before atomic rename
+                    actual_size = part_path.stat().st_size if part_path.exists() else 0
+                    if expected_total is not None and actual_size < expected_total:
+                        raise httpx.RemoteProtocolError(
+                            f"附件未下载完整（已收到 {actual_size}/{expected_total} 字节）"
+                        )
+                    os.replace(part_path, target_path)
+                    return target_path
+                except (CloudDriveRequiredError, AuthRequiredError):
+                    if part_path and part_path.exists():
+                        part_path.unlink(missing_ok=True)
+                    raise
+                except (httpx.RemoteProtocolError, httpx.ReadTimeout, httpx.TransportError, OSError) as exc:
+                    last_err = exc
+                    if attempt + 1 < max_retries:
+                        time.sleep(1.0 * (attempt + 1))
+                        continue
+                    # Do NOT leave truncated file as target_path; clean up .part on final failure
+                    if part_path and part_path.exists():
+                        part_path.unlink(missing_ok=True)
+                    raise BugkuError(f"下载附件中断（已重试 {max_retries} 次）：{exc}") from exc
+
+        raise BugkuError(f"下载附件失败：{last_err}")
