@@ -368,7 +368,7 @@
         <div style="min-width:0;">
           <div class="brand-title">
             Bugku AI 刷题控制台
-            <span class="ver-pill mono" id="appVersion" title="当前 bugku-cli 版本">v0.2.0</span>
+            <span class="ver-pill mono" id="appVersion" title="当前 bugku-cli 版本">v0.2.2</span>
             <span class="live-dot">实时监控</span>
           </div>
           <div class="brand-sub" id="subInfo">正在加载本地题库与状态...</div>
@@ -377,7 +377,7 @@
 
       <div class="toolbar">
         <button id="btnCookie" class="account-btn" onclick="openCookieModal()">登录 Bugku</button>
-        <button class="emerald" onclick="copyAgentPrompt()">✨ 复制多代理提示词</button>
+        <button class="emerald" onclick="togglePromptCard()">✨ Agent 提示词</button>
         <button class="violet" onclick="exportWriteup()">📄 导出 Write-up</button>
         <button class="primary" id="btnSyncQuick" onclick="triggerSync(5)">⚡ 快速同步</button>
         <button class="sm" id="btnSyncFull" onclick="triggerSync(null)">全量同步</button>
@@ -394,6 +394,29 @@
     <div class="sync-banner" id="syncBanner">
       <span id="syncText">同步中...</span>
       <span class="mono" id="syncProgress"></span>
+    </div>
+
+    <!-- Expandable Role-Based Prompt Card (Offline Static / GPT-Friendly + All-Around + Deferred) -->
+    <div class="card" id="promptCard" style="display:none;border-color:var(--nv-acid-border);">
+      <div class="card-head" style="margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+        <h2 style="margin:0;">✨ Bugku 多代理刷题提示词（零撞题 · 严防重做已解题）</h2>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div style="display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;background:var(--nv-input-bg);border:1px solid var(--border);font-size:12px;">
+            <span style="color:var(--muted);">并行子代理:</span>
+            <button class="sm ghost" style="padding:2px 8px;min-width:24px;" onclick="adjustBugkuWorkers(-1)">-</button>
+            <strong class="mono" id="bugkuWorkerCount" style="color:var(--nv-acid);min-width:18px;text-align:center;">4</strong>
+            <button class="sm ghost" style="padding:2px 8px;min-width:24px;" onclick="adjustBugkuWorkers(1)">+</button>
+          </div>
+          <button class="primary sm" onclick="copyActivePrompt()">📋 一键复制当前提示词</button>
+          <button class="sm ghost" onclick="document.getElementById('promptCard').style.display='none'">收起</button>
+        </div>
+      </div>
+      <div class="pill-bar" id="promptTabs" style="margin-bottom:12px;">
+        <button class="filter-pill active" data-pt="gpt_static" onclick="selectPromptTab('gpt_static')">① GPT / 离线静态专攻（无靶机 · 遇限秒转交）</button>
+        <button class="filter-pill" data-pt="general" onclick="selectPromptTab('general')">② 全方向多代理（含动态靶机 · 通用）</button>
+        <button class="filter-pill" data-pt="deferred" onclick="selectPromptTab('deferred')">③ 暂缓攻坚复仇（--deferred 接盘）</button>
+      </div>
+      <textarea id="promptPreview" rows="14" readonly style="width:100%;font-family:var(--font-mono);font-size:12.5px;line-height:1.6;resize:vertical;"></textarea>
     </div>
 
     <!-- Inline Login Card -->
@@ -1085,22 +1108,95 @@ async function saveCookie() {
   finally { btn.disabled = false; }
 }
 
-async function copyAgentPrompt() {
-  const dir = (overviewData && overviewData.root_dir) || '.';
-  const prompt = `请你进入目录 ${dir} ，先阅读其中的 AGENTS.md，然后作为主协调器启动【4 个并行子代理】同时刷 Bugku 比赛真题（使用目录里的 .\\bugku.exe）：
+let activePromptTab = 'gpt_static';
+let bugkuWorkers = 4;
 
-绝对红线（必读）：
-- 【严禁重复做已经做过的题目】：启动并行子代理前，主代理必须先执行 .\\bugku.exe sync --solved-only（1秒同步账号最新已解状态）；所有子代理只能通过 .\\bugku.exe next --start --worker <name> 领取未做题目（CLI 自动过滤 solved / remote_solved）；严禁自己挑 workspaces/ 里已存在的旧题！
-- 善用零 Token 自动侦察与内置工具箱：领题返回的 JSON 已直接包含 recon（文件真实类型/伪后缀/尾藏ZIP/小源码预览/Web首屏指纹 + RECON.md）、playbook（方向速查清单）与 handoff；遇到编码剥洋葱可直接调 .\\bugku.exe kit decode，RSA 调 .\\bugku.exe kit rsa，二进制字符串/尾藏ZIP 调 .\\bugku.exe kit strings --carve！
-- 3次验证换假设铁律：同一思路连续验证失败 3 次严禁死磕，立刻换全新假设或 defer！
-- 区分两种暂放：能做但繁杂耗时用 .\\bugku.exe defer <id> --reason "原因" 归入「暂缓攻坚」分区；仅在网盘/靶机不可用/缺参时用 .\\bugku.exe giveup <id> --reason "原因"。
-
-并行分工（防止撞题、防止靶机冲突）：
-- 子代理 sub-scene（1 个）：负责动态靶机题，循环执行 .\\bugku.exe next --start --worker sub-scene --category WEB,PWN
-- 子代理 sub-1 / sub-2 / sub-3（3 个并行）：负责离线无靶机题，各自独立循环执行 .\\bugku.exe next --start --worker <自己的名字> --offline-only（或用 --category / --exclude-category 精确分流，零靶机冲突！）`;
-  try { await navigator.clipboard.writeText(prompt); showToast('已复制多线程并行子代理提示词！'); }
-  catch { window.prompt('复制以下内容直接发给任意 AI Agent：', prompt); }
+function adjustBugkuWorkers(delta) {
+  bugkuWorkers = Math.max(2, Math.min(10, bugkuWorkers + delta));
+  const el = document.getElementById('bugkuWorkerCount');
+  if (el) el.textContent = String(bugkuWorkers);
+  const ta = document.getElementById('promptPreview');
+  if (ta) ta.value = buildBugkuPrompt(activePromptTab);
 }
+
+function buildBugkuPrompt(kind) {
+  const dir = (overviewData && overviewData.root_dir) || '.';
+  const nW = bugkuWorkers;
+  if (kind === 'gpt_static') {
+    return `请你进入目录 ${dir} ，先阅读其中的 AGENTS.md，然后作为【离线全静态刷题主协调器（无靶机 · 严守自身边界）】启动 **${nW} 个并行子代理** 持续自主刷 Bugku 比赛真题（使用目录里的 .\\bugku.exe），不要做一两题就停！
+
+【绝对红线（必读）】：
+1. **严禁重复做已做过的题目**：启动子代理前，主协调器先执行 .\\bugku.exe sync --solved-only（1 秒同步当前账号最新已解状态）；所有子代理只能通过 .\\bugku.exe next --start 原子领取未做题目，严禁自己挑 workspaces/ 里已存在的旧题！
+2. **专属赛道与严格边界守则（极其重要）**：
+   - 所有子代理领题必须固定带上：--offline-only --exclude-category WEB,PWN（自动跳过全部动态靶机题，专注离线 MISC、纯数学 Crypto、静态 Reverse、日志/流量/文件格式 Forensics 与 IOT 静态分析）；
+   - **绝不做动态靶机题，也绝不做口令恢复 / 暴力破解密码类题目**（如压缩包密码字典爆破、哈希口令破解等）；
+   - 领题后请先自行评估：凡是涉及远程靶机、口令恢复，或**任何超出你自身能力或安全策略边界的题目，严禁强行尝试或反复重试**——立刻执行：
+     .\\bugku.exe defer <题目ID> --reason "超出本窗口边界（靶机/口令恢复/策略不处理），转交其他窗口"
+     归入「暂缓攻坚」分区交由其他模型/人工接手，你秒切下一道离线静态题继续刷！
+3. **3 次验证换假设 & 省 Token 高效解题**：
+   - 直接读取领题返回 JSON 中的 recon（2 秒自动侦察报告、文件真实头/伪后缀、小 ZIP 源码透视、PNG 尾藏预览与 RECON.md）、playbook 与 handoff；
+   - 遇到多层编码/JS 静态解包可直接调 .\\bugku.exe kit decode，纯数学 RSA 调 .\\bugku.exe kit rsa（支持 --pem / --factordb），二进制字符串/算法常量/PNG 尾藏提取调 .\\bugku.exe kit strings --carve；
+   - 同一思路连续验证失败 3 次严禁死磕，立刻换全新假设或用 .\\bugku.exe defer <id> --reason "卡点" 归入「暂缓攻坚」；仅在网盘/缺附件/环境损坏时用 .\\bugku.exe giveup <id> --reason "原因"；严禁盲猜 Flag 浪费 5 次提交机会！
+
+【并行分工（${nW} 路并行，零撞题）】：
+- 拉起 **${nW} 个离线子代理**（worker 命名依次 static-1 .. static-${nW}，或全部传 --worker auto）：
+  循环执行：.\\bugku.exe next --start --worker static-<k> --offline-only --exclude-category WEB,PWN
+- 每解出 5 题主协调器执行一次 .\\bugku.exe sync --solved-only 与 .\\bugku.exe stats --human 汇总进度，一直持续推进！
+
+请立刻执行 sync --solved-only 并拉起 ${nW} 路子代理开刷！`;
+  }
+  if (kind === 'deferred') {
+    return `请你进入目录 ${dir} ，先阅读其中的 AGENTS.md，然后作为【暂缓攻坚复仇主协调器】启动 **${nW} 个并行子代理**，集中攻克 Bugku「暂缓攻坚 (deferred)」分区里之前暂放或由其他窗口转交过来的题目（使用目录里的 .\\bugku.exe）：
+
+【核心流程】：
+1. 启动前先运行 .\\bugku.exe sync --solved-only 与 .\\bugku.exe list --status deferred --human 查看暂缓池余量。
+2. 各子代理并发循环领取暂缓攻坚题（worker 命名依次 rev-1 .. rev-${nW}，或 --worker auto）：
+   - 离线子代理：.\\bugku.exe next --start --worker rev-<k> --deferred --offline-only
+   - 如需处理带靶机的暂缓题（仅限 1 路）：.\\bugku.exe next --start --worker rev-scene --deferred
+3. **直接复用 handoff 接力包**：领题返回 JSON 会自动附带前任留下的 skip_reason、历史尝试记录与工作区已有脚本清单，直接站在已有线索上攻坚，避免重复踩坑！
+4. 善用内置工具箱（.\\bugku.exe kit decode / rsa / strings --carve）与本地 Python CTF 生态；单题 3 次假说失败仍无头绪再保留 defer 并补写清晰接力原因。
+
+请立刻开始接管暂缓攻坚分区！`;
+  }
+  const offW = Math.max(2, nW - 1);
+  return `请你进入目录 ${dir} ，先阅读其中的 AGENTS.md，然后作为主协调器启动 **${nW} 个并行子代理** 同时刷 Bugku 比赛真题（使用目录里的 .\\bugku.exe）：
+
+【绝对红线（必读）】：
+- **严禁重复做已经做过的题目**：启动并行子代理前，主代理必须先执行 .\\bugku.exe sync --solved-only（1 秒同步账号最新已解状态）；所有子代理只能通过 .\\bugku.exe next --start --worker <name> 领取未做题目（CLI 自动过滤 solved / remote_solved）；严禁自己挑 workspaces/ 里已存在的旧题！
+- **善用零 Token 自动侦察与内置工具箱**：领题返回的 JSON 已直接包含 recon（文件真实类型/伪后缀/小ZIP透视/尾藏提取/Web首屏指纹 + RECON.md）、playbook（方向速查清单）与 handoff；编码/JS 解包调 .\\bugku.exe kit decode，RSA 调 .\\bugku.exe kit rsa（支持 --pem / --factordb），二进制字符串/尾藏提取调 .\\bugku.exe kit strings --carve！
+- **3 次验证换假设铁律**：同一思路连续验证失败 3 次严禁死磕，立刻换全新假设或 defer！
+- **区分两种暂放**：能做但繁杂耗时用 .\\bugku.exe defer <id> --reason "原因" 归入「暂缓攻坚」分区；仅在网盘/靶机不可用/缺参时用 .\\bugku.exe giveup <id> --reason "原因"。
+
+【并行分工（1 靶机 + ${offW} 离线，防止撞题与靶机冲突）】：
+- 子代理 sub-scene（1 路）：负责动态靶机题，循环执行 .\\bugku.exe next --start --worker sub-scene --category WEB,PWN
+- 子代理 sub-1 .. sub-${offW}（${offW} 路并行，或 --worker auto）：负责离线无靶机题，各自独立循环执行 .\\bugku.exe next --start --worker sub-<k> --offline-only（可用 --category / --exclude-category 精确分流，零靶机冲突！）`;
+}
+
+function selectPromptTab(kind) {
+  activePromptTab = kind;
+  document.querySelectorAll('#promptTabs .filter-pill').forEach(b => b.classList.toggle('active', b.dataset.pt === kind));
+  const ta = document.getElementById('promptPreview');
+  if (ta) ta.value = buildBugkuPrompt(kind);
+}
+
+function togglePromptCard(forceOpen = false) {
+  const c = document.getElementById('promptCard');
+  const opening = forceOpen || c.style.display !== 'block';
+  c.style.display = opening ? 'block' : 'none';
+  if (opening) {
+    selectPromptTab(activePromptTab);
+    c.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
+async function copyActivePrompt() {
+  const txt = document.getElementById('promptPreview').value || buildBugkuPrompt(activePromptTab);
+  const names = { gpt_static: '① GPT / 离线静态专攻', general: '② 全方向多代理', deferred: '③ 暂缓攻坚复仇' };
+  try { await navigator.clipboard.writeText(txt); showToast(`已复制【${names[activePromptTab] || activePromptTab}】提示词！`); }
+  catch { window.prompt('复制以下内容直接发给任意 AI Agent：', txt); }
+}
+
+function copyAgentPrompt() { togglePromptCard(true); }
 
 async function refreshAll() {
   try { await Promise.all([fetchOverview(), fetchChallenges(), fetchEvents()]); } catch (e) { console.error(e); }

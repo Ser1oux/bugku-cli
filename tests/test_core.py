@@ -665,7 +665,7 @@ def test_v020_nova_static_version_toolkit_race_and_writeup(tmp_path: Path) -> No
     assert tc.get("/static/fonts/manrope-latin.woff2").status_code == 200
     assert tc.get("/static/../app.py").status_code == 404
     ov = tc.get("/api/overview").json()
-    assert ov.get("version") == "0.2.1"
+    assert ov.get("version") == "0.2.2"
 
     # Toolkit smoke + v0.2.1 dogfood upgrades (JS packer, PKCS#1 v1.5 unpad, multi-file ZIP no-FP, PNG IEND carve, __MACOSX skip)
     import zipfile
@@ -740,7 +740,7 @@ def test_v020_nova_static_version_toolkit_race_and_writeup(tmp_path: Path) -> No
     wu = svc.export_writeup(only_cli=True)
     assert wu["solved_count"] == 1 and Path(wu["writeup_path"]).exists()
     doc = svc.doctor()
-    assert doc["version"] == "0.2.1"
+    assert doc["version"] == "0.2.2"
 
     # Switch to alt account -> main_acc backed up, catalog kept, progress reset cleanly!
     sw = svc._switch_account_profile_if_needed("alt_acc")
