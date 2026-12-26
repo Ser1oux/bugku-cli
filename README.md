@@ -10,7 +10,7 @@
 
 ## 极简开箱用法（Windows 便携 `.exe` 版）
 
-前往 [GitHub Releases](https://github.com/Ser1oux/bugku-cli/releases/latest) 下载 `bugku-cli-v0.2.0-windows-x64.zip` 解压（或运行 `.\build_exe.ps1` 本地构建后打开 `release/` 目录）：
+前往 [GitHub Releases](https://github.com/Ser1oux/bugku-cli/releases/latest) 下载 `bugku-cli-v0.2.1-windows-x64.zip` 解压（或运行 `.\build_exe.ps1` 本地构建后打开 `release/` 目录）：
 1. 双击 **`BugkuPanel.exe`** 自动打开 `http://127.0.0.1:8765/`；
 2. 点击顶部 **「🔐 登录 Bugku」**，直接用 **账号 + 密码 + 图形验证码** 登录（也支持粘贴 Cookie）；
 3. 点击 **「⚡ 快速同步」** 或 **「全量同步」** 拉取比赛真题与已解记录；
@@ -18,7 +18,7 @@
 
 ---
 
-## 核心特性（v0.2.0）
+## 核心特性（v0.2.1）
 
 - **纯 JSON CLI 驱动 (`bugku.exe`)**：所有命令默认输出干净的结构化 JSON（加 `--human` / `-H` 切换终端表格），大幅节省 Token，省去 AI 解析网页 GUI 的负担。
 - **多子代理并发零撞题 & 智能调度**：
@@ -76,6 +76,7 @@ uv run bugku dashboard
 | `bugku doctor --human` | 1 秒体检：登录态、本地题库、Python CTF 库、WSL Linux 工具链 |
 | `bugku auth set-cookie <cookie>` | 保存并验证 Bugku Cookie（支持 `--file` / `--stdin`） |
 | `bugku auth status` | 检查登录态是否有效 |
+| `bugku auth reset-progress` | 备份旧号数据并按当前登录账号官网真实已解校准本地进度（切小号零污染） |
 | `bugku sync [--pages N] [--category WEB] [--tag ID]` | 同步比赛真题与账号已解状态 |
 | `bugku contests` | 查看各赛事完成度与耗时 |
 | `bugku list [--contest ...] [--category ...] [--status ...]` | 筛选题目列表 |

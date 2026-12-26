@@ -404,8 +404,9 @@
           <button id="tabBtnPass" class="primary sm" onclick="switchAuthTab('pass')">账号密码登录</button>
           <button id="tabBtnCookie" class="sm" onclick="switchAuthTab('cookie')">粘贴 Cookie</button>
         </div>
-        <div style="display:flex;gap:8px;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="sm" onclick="checkAuthStatus()">检测登录态</button>
+          <button class="sm" onclick="resetAccountProgress()" title="切小号后如有旧号残留数据，自动备份旧号并按当前账号真实已解重新校准">🔄 校准当前账号进度</button>
           <button class="sm danger" onclick="logoutLocal()">退出登录</button>
           <button class="sm ghost" onclick="hideLoginCard()">收起</button>
         </div>
@@ -1043,6 +1044,20 @@ async function submitPasswordLogin() {
 async function logoutLocal() {
   await fetch('/api/auth/logout', { method: 'POST' }); showToast('已清除本地登录凭据'); await refreshAll();
   document.getElementById('cookieStatusMsg').style.color = 'var(--muted)'; document.getElementById('cookieStatusMsg').textContent = '已清除本地登录态';
+}
+async function resetAccountProgress() {
+  if (!confirm('将先自动备份当前本地数据到 data/profiles/，然后保留全部题库目录并按【当前登录账号】的官网真实已解重新校准进度。确认执行？')) return;
+  const msg = document.getElementById('cookieStatusMsg');
+  msg.style.color = 'var(--muted)'; msg.textContent = '正在备份旧数据并从 Bugku 同步当前账号真实已解进度...';
+  try {
+    const res = await fetch('/api/actions/reset-account-progress', { method: 'POST' });
+    const d = await res.json();
+    if (!res.ok) { msg.style.color = 'var(--red)'; msg.textContent = '校准失败：' + (d.detail || res.status); return; }
+    msg.style.color = 'var(--nv-acid)';
+    msg.textContent = `已按账号 ${d.username} 校准进度！官网真实已解 ${d.remote_solved_total} 题（重置 ${d.reset_rows} 题，旧数据已安全备份）`;
+    showToast(`✅ 已校准为 ${d.username} 真实进度 (${d.remote_solved_total} 题)`);
+    await refreshAll();
+  } catch (e) { msg.style.color = 'var(--red)'; msg.textContent = '校准请求失败：' + e.message; }
 }
 async function checkAuthStatus() {
   const msgEl = document.getElementById('cookieStatusMsg'); msgEl.style.color = 'var(--muted)'; msgEl.textContent = '正在校验...';

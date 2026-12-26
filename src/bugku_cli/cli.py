@@ -156,6 +156,30 @@ def auth_status(
         svc.close()
 
 
+@auth_app.command("reset-progress")
+def auth_reset_progress(
+    clean_all: bool = typer.Option(False, "--clean-all", help="彻底清空全部本地做题记录后再按官网同步（默认会保留当前账号已解的 CLI 耗时记录）"),
+    human: bool = typer.Option(False, "--human", "-H", help="人类可读输出"),
+) -> None:
+    """备份当前本地数据库，并按当前登录账号的官网真实已解状态校准/重置做题进度（保留题库目录）。"""
+    svc = _get_service()
+    try:
+        res = svc.reset_account_progress(preserve_current_remote_solved=not clean_all)
+        _emit(
+            "auth reset-progress",
+            res,
+            human=human,
+            human_render=lambda d: console.print(
+                f"[green]已按账号 {d['username']} 校准进度[/green] · 官网真实已解 {d['remote_solved_total']} 题 "
+                f"· 重置 {d['reset_rows']} 题\n旧数据已备份至: {d['backup_path']}"
+            ),
+        )
+    except Exception as exc:
+        _handle_error("auth reset-progress", exc, human)
+    finally:
+        svc.close()
+
+
 # ---- sync ----
 
 
@@ -998,17 +1022,18 @@ def kit_rsa_cmd(
     n2: Optional[str] = typer.Option(None, "--n2"),
     e2: Optional[str] = typer.Option(None, "--e2"),
     c2: Optional[str] = typer.Option(None, "--c2"),
+    pem: Optional[Path] = typer.Option(None, "--pem", help="从 RSA PEM 公钥/私钥文件自动读取 n 和 e"),
     factordb: bool = typer.Option(False, "--factordb"),
     human: bool = typer.Option(False, "--human", "-H"),
 ) -> None:
-    """内置零依赖 10 合 1 RSA 自动攻击器。"""
+    """内置零依赖 10 合 1 RSA 自动攻击器（支持 --pem 与自动剥离 PKCS#1 v1.5 填充）。"""
     from .toolkit import _parse_int, attack_rsa
 
     try:
         res = attack_rsa(
             n=_parse_int(n), e=_parse_int(e), c=_parse_int(c),
             p=_parse_int(p), q=_parse_int(q), n2=_parse_int(n2),
-            e2=_parse_int(e2), c2=_parse_int(c2), use_factordb=factordb,
+            e2=_parse_int(e2), c2=_parse_int(c2), pem_path=pem, use_factordb=factordb,
         )
         _emit("kit rsa", res, human=human)
     except Exception as exc:

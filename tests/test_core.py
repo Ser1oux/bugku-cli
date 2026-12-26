@@ -665,18 +665,54 @@ def test_v020_nova_static_version_toolkit_race_and_writeup(tmp_path: Path) -> No
     assert tc.get("/static/fonts/manrope-latin.woff2").status_code == 200
     assert tc.get("/static/../app.py").status_code == 404
     ov = tc.get("/api/overview").json()
-    assert ov.get("version") == "0.2.0"
+    assert ov.get("version") == "0.2.1"
 
-    # Toolkit smoke
+    # Toolkit smoke + v0.2.1 dogfood upgrades (JS packer, PKCS#1 v1.5 unpad, multi-file ZIP no-FP, PNG IEND carve, __MACOSX skip)
+    import zipfile
+    from bugku_cli.recon import run_auto_recon
+    from bugku_cli.toolkit import inspect_binary_strings
+
     enc = base64.b64encode(codecs.encode("flag{bugku_kit_ok}", "rot_13").encode()).decode()
     assert decode_onion(enc)["found_flag"] is True
+    packed_js = "eval(function(p,a,c,k,e,d){return p}('0{1}',2,2,'flag|js_unpacked_ok'.split('|'),0,{}))"
+    assert decode_onion(packed_js)["found_flag"] is True
+
     n_f = 1000000007 * 1000000009
     m_f = int.from_bytes(b"flag{bk}", "big")
     assert attack_rsa(n=n_f, e=65537, c=pow(m_f, 65537, n_f))["solved"] is True
+    # PKCS#1 v1.5 unpadding check
+    n_pad = (1 << 1024) + 123
+    pkcs_raw = b"\x00\x02" + (b"\x11" * 16) + b"\x00" + b"flag{pkcs1_clean}"
+    r_pad = attack_rsa(n=n_pad, e=3, c=pow(int.from_bytes(pkcs_raw, "big"), 3, n_pad))
+    assert r_pad["solved"] is True and r_pad["plaintext"]["text"] == "flag{pkcs1_clean}"
+
+    # Multi-file ZIP should NOT false-positive as embedded_zip_offsets; __MACOSX ignored in recon; small ZIP peeked
+    ws_test = tmp_path / "ws_recon"
+    (ws_test / "__MACOSX").mkdir(parents=True)
+    (ws_test / "__MACOSX" / "._evil.py").write_bytes(b"\x00\x05\x16\x07binary_junk")
+    (ws_test / "CHALLENGE.md").write_text("# dummy", encoding="utf-8")
+    mz = ws_test / "bundle.zip"
+    with zipfile.ZipFile(mz, "w") as zf:
+        zf.comment = b"zip_cmt_clue"
+        zf.writestr("Box.java", "public class Box { /* flag{peeked_in_zip} */ }")
+        zf.writestr("second.txt", "hello")
+    st_zip = inspect_binary_strings(mz)
+    assert st_zip["embedded_zip_offsets"] == []
+    rc = run_auto_recon(ws_test)
+    assert all("__MACOSX" not in cp["file"] and "CHALLENGE.md" not in cp["file"] for cp in rc["code_previews"])
+    assert any("Box.java" in cp["file"] for cp in rc["code_previews"])
+    assert any("flag{peeked_in_zip}" in h for h in rc["instant_hits"])
+
+    # PNG post-IEND carving
+    png_tail = ws_test / "stego.png"
+    png_tail.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00IEND\xaeB`\x82hint:flag{tail_ok}")
+    st_png = inspect_binary_strings(png_tail, carve=True)
+    assert st_png["png_trailing_offset"] is not None and len(st_png["carved_files"]) >= 1
+
     assert win_to_wsl_path(r"C:\Temp\a") == "/mnt/c/Temp/a"
     assert "\ud800" not in sanitize_text("x\ud800y\x00")
 
-    # Race-solve + flag sanity guardrail + writeup export + category exclusion/strategy
+    # Race-solve + flag sanity guardrail + writeup export + multi-account profile isolation
     fake = FakeBugkuClient()
     svc = BugkuService(cfg, client=fake)  # type: ignore[arg-type]
     svc.db.upsert_challenge_summary(
@@ -693,6 +729,7 @@ def test_v020_nova_static_version_toolkit_race_and_writeup(tmp_path: Path) -> No
         url="https://ctf.bugku.com/challenges/detail/id/101.html",
         remote_solved=False,
     )
+    svc.db.set_meta("db_owner_username", "main_acc")
     r1 = svc.race_solve(101, worker_id="codex-race", download=False)
     r2 = svc.race_solve(101, worker_id="zcode-race", download=False)
     assert r1["race_mode"] is True and r1["racer_dir"] != r2["racer_dir"]
@@ -703,7 +740,18 @@ def test_v020_nova_static_version_toolkit_race_and_writeup(tmp_path: Path) -> No
     wu = svc.export_writeup(only_cli=True)
     assert wu["solved_count"] == 1 and Path(wu["writeup_path"]).exists()
     doc = svc.doctor()
-    assert doc["version"] == "0.2.0"
+    assert doc["version"] == "0.2.1"
+
+    # Switch to alt account -> main_acc backed up, catalog kept, progress reset cleanly!
+    sw = svc._switch_account_profile_if_needed("alt_acc")
+    assert sw["switched"] is True and Path(sw["backup_path"]).is_file()
+    c101_alt = svc.db.get_challenge(101)
+    assert c101_alt is not None and c101_alt["status"] == "todo" and c101_alt["remote_solved"] == 0
+    # Switch back to main_acc -> solved progress restored!
+    sw_back = svc._switch_account_profile_if_needed("main_acc")
+    assert sw_back["switched"] is True and sw_back["restored_existing_profile"] is True
+    c101_main = svc.db.get_challenge(101)
+    assert c101_main is not None and c101_main["status"] == "solved"
     svc.close()
 
 

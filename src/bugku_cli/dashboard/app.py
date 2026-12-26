@@ -189,6 +189,16 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         finally:
             svc.close()
 
+    @app.post("/api/actions/reset-account-progress")
+    def api_reset_account_progress() -> dict[str, Any]:
+        svc = get_svc()
+        try:
+            return svc.reset_account_progress(preserve_current_remote_solved=True)
+        except BugkuError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            svc.close()
+
     @app.post("/api/auth/cookie")
     def api_set_cookie(req: CookieRequest) -> dict[str, Any]:
         svc = get_svc()

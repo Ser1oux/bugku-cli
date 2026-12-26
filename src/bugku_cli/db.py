@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import time
@@ -192,6 +193,115 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute("SELECT key, value FROM meta").fetchall()
             return {r["key"]: r["value"] for r in rows}
+
+    # ---- multi-account profile isolation ----
+
+    def backup_to(self, dest_path: Path) -> Path:
+        """WAL-safe online SQLite backup to `dest_path`."""
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest_path.with_suffix(f".tmp.{time.time_ns()}")
+        with self.connect() as src:
+            dst = sqlite3.connect(tmp)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+        os.replace(tmp, dest_path)
+        return dest_path
+
+    def restore_from(self, src_path: Path) -> None:
+        """WAL-safe online restore from a saved account profile DB."""
+        if not src_path.is_file():
+            raise FileNotFoundError(f"Profile DB not found: {src_path}")
+        src = sqlite3.connect(src_path)
+        try:
+            with self.connect() as dst:
+                src.backup(dst)
+        finally:
+            src.close()
+        self._init_schema()
+
+    def reset_account_progress(
+        self,
+        *,
+        new_owner: str,
+        keep_solved_ids: set[int] | None = None,
+        now: float | None = None,
+    ) -> dict[str, int]:
+        """Reset per-account solve progress while preserving the synced Bugku challenge catalog.
+
+        When `keep_solved_ids` is provided (reconciling an already-logged-in alt account),
+        challenges in `keep_solved_ids` keep their local `cli` solve records & timings,
+        while all other rows are cleanly reset to `todo`.
+        """
+        ts = now or time.time()
+        keep = {int(x) for x in (keep_solved_ids or set())}
+        with self.connect() as conn:
+            total_before_solved = conn.execute(
+                "SELECT COUNT(*) FROM challenges WHERE status = 'solved' OR remote_solved = 1"
+            ).fetchone()[0]
+            if keep:
+                placeholders = ",".join("?" for _ in keep)
+                params = list(keep)
+                cur = conn.execute(
+                    f"""
+                    UPDATE challenges SET
+                        status = 'todo',
+                        remote_solved = 0,
+                        solve_source = NULL,
+                        wrong_attempts = 0,
+                        skip_reason = NULL,
+                        worker_id = NULL,
+                        active_session_start = NULL,
+                        last_activity_at = NULL,
+                        accumulated_sec = 0.0,
+                        started_at = NULL,
+                        solved_at = NULL,
+                        updated_at = ?
+                    WHERE id NOT IN ({placeholders})
+                    """,
+                    [ts, *params],
+                )
+                reset_count = cur.rowcount
+                conn.execute(f"DELETE FROM attempts WHERE challenge_id NOT IN ({placeholders})", params)
+                conn.execute(
+                    f"DELETE FROM events WHERE challenge_id IS NOT NULL AND challenge_id NOT IN ({placeholders})",
+                    params,
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    UPDATE challenges SET
+                        status = 'todo',
+                        remote_solved = 0,
+                        solve_source = NULL,
+                        wrong_attempts = 0,
+                        skip_reason = NULL,
+                        worker_id = NULL,
+                        active_session_start = NULL,
+                        last_activity_at = NULL,
+                        accumulated_sec = 0.0,
+                        started_at = NULL,
+                        solved_at = NULL,
+                        updated_at = ?
+                    """,
+                    (ts,),
+                )
+                reset_count = cur.rowcount
+                conn.execute("DELETE FROM attempts")
+                conn.execute("DELETE FROM events")
+            conn.execute("DELETE FROM active_scene")
+            conn.execute(
+                "INSERT INTO meta(key, value) VALUES('db_owner_username', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (new_owner,),
+            )
+            conn.execute(
+                "INSERT INTO meta(key, value) VALUES('account_username', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (new_owner,),
+            )
+        return {"previous_solved": int(total_before_solved), "reset_rows": int(reset_count), "kept_ids": len(keep)}
 
     # ---- contest tags ----
 

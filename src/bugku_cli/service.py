@@ -31,7 +31,7 @@ from .bugku_client import (
 )
 from .config import AppConfig, CATEGORY_NAME_TO_TID
 from .db import Database
-from .recon import detect_wsl_tools, get_category_playbook, run_auto_recon, sanitize_text
+from .recon import detect_wsl_tools, get_category_playbook, is_junk_path, run_auto_recon, sanitize_text
 
 
 def slugify(text: str, max_len: int = 48) -> str:
@@ -267,6 +267,91 @@ class BugkuService:
     def fetch_login_captcha(self) -> tuple[bytes, str, dict[str, str]]:
         return self.client.fetch_login_captcha()
 
+    def _profile_db_path(self, username: str) -> Path:
+        safe = re.sub(r"[^A-Za-z0-9_.\-\u4e00-\u9fff]+", "_", (username or "unknown").strip()).strip("_") or "unknown"
+        return self.config.data_dir / "profiles" / f"{safe[:64]}.db"
+
+    def _switch_account_profile_if_needed(self, new_username: str | None) -> dict[str, Any]:
+        """Isolate per-account progress automatically when switching between Bugku accounts.
+
+        - Backs up the previous account's DB to `data/profiles/<prev_user>.db` (zero data loss).
+        - Restores `data/profiles/<new_user>.db` if previously seen, otherwise resets per-account
+          solve progress while preserving the synced challenge catalog.
+        """
+        new_u = (new_username or "").strip()
+        if not new_u:
+            return {"switched": False}
+        prev_u = (self.db.get_meta("db_owner_username") or self.db.get_meta("account_username") or "").strip()
+        if not prev_u:
+            self.db.set_meta("db_owner_username", new_u)
+            self.db.set_meta("account_username", new_u)
+            return {"switched": False, "owner": new_u}
+        if prev_u.lower() == new_u.lower():
+            self.db.set_meta("db_owner_username", new_u)
+            self.db.set_meta("account_username", new_u)
+            return {"switched": False, "owner": new_u}
+
+        # Account changed! Snapshot old account DB safely first.
+        prev_backup = self._profile_db_path(prev_u)
+        self.db.backup_to(prev_backup)
+
+        new_profile = self._profile_db_path(new_u)
+        restored = False
+        if new_profile.is_file():
+            self.db.restore_from(new_profile)
+            self.db.set_meta("db_owner_username", new_u)
+            self.db.set_meta("account_username", new_u)
+            restored = True
+        else:
+            self.db.reset_account_progress(new_owner=new_u, now=time.time())
+
+        self.db.log_event(
+            "auth",
+            f"检测到切换账号 ({prev_u} -> {new_u})：旧号数据已备份至 {prev_backup.name}，"
+            + ("已自动恢复新号历史档案" if restored else "已保留题库目录并初始化新号干净进度"),
+            details={"previous_account": prev_u, "new_account": new_u, "backup": str(prev_backup), "restored": restored},
+        )
+        return {
+            "switched": True,
+            "previous_account": prev_u,
+            "new_account": new_u,
+            "backup_path": str(prev_backup),
+            "restored_existing_profile": restored,
+        }
+
+    def reset_account_progress(self, *, preserve_current_remote_solved: bool = True) -> dict[str, Any]:
+        """Backup current DB and reconcile/reset local progress strictly to the currently logged-in account."""
+        auth = self.client.check_auth()
+        if not auth.get("authenticated"):
+            raise BugkuError("当前未登录 Bugku，请先登录目标账号后再校准进度。")
+        username = (auth.get("username") or "").strip() or "current_account"
+        prev_owner = (self.db.get_meta("db_owner_username") or self.db.get_meta("account_username") or "previous").strip()
+        ts_tag = time.strftime("%Y%m%d_%H%M%S", time.localtime())
+        backup_path = self.config.data_dir / "profiles" / f"backup_{re.sub(r'[^A-Za-z0-9_.-]+', '_', prev_owner)[:32]}_{ts_tag}.db"
+        self.db.backup_to(backup_path)
+
+        solved_ids = self.client.fetch_solved_challenge_ids(gid=self.config.gid)
+        keep_ids = solved_ids if preserve_current_remote_solved else set()
+        reset_info = self.db.reset_account_progress(new_owner=username, keep_solved_ids=keep_ids, now=time.time())
+        marked = self.db.mark_remote_solved_ids(solved_ids, now=time.time())
+        self.db.set_meta("last_solved_sync_at", str(time.time()))
+        self.db.set_meta("auth_verified", "1")
+        self.db.log_event(
+            "auth",
+            f"已按当前账号 ({username}) 校准本地进度：旧数据已备份至 {backup_path.name}，"
+            f"官网真实已解 {len(solved_ids)} 题（重置 {reset_info['reset_rows']} 题）",
+            details={"username": username, "backup_path": str(backup_path), "remote_solved_total": len(solved_ids), **reset_info},
+        )
+        return sanitize_text(
+            {
+                "username": username,
+                "backup_path": str(backup_path),
+                "remote_solved_total": len(solved_ids),
+                "remote_solved_marked": marked,
+                **reset_info,
+            }
+        )
+
     def login_with_password(
         self,
         *,
@@ -283,6 +368,9 @@ class BugkuService:
             session_cookies=session_cookies,
             autologin=autologin,
         )
+        if res.get("authenticated"):
+            switch_info = self._switch_account_profile_if_needed(res.get("username"))
+            res["account_switch"] = switch_info
         self.db.log_event(
             "auth",
             f"账号登录：{'成功' if res.get('authenticated') else '失败'} — {res.get('message')}",
@@ -307,12 +395,20 @@ class BugkuService:
             if self.config.auth_path.exists():
                 self.config.auth_path.unlink(missing_ok=True)
         self.db.set_meta("auth_verified", "0")
-        self.db.set_meta("account_username", "")
-        self.db.log_event("auth", "已清除本地登录凭据")
+        self.db.log_event("auth", "已清除本地登录凭据（当前档案记录已保留，切换新账号登录时会自动隔离）")
         return {"logged_out": True}
 
     def set_cookie(self, cookie_str: str) -> dict[str, Any]:
         res = self.client.set_cookie_header(cookie_str)
+        if res.get("authenticated"):
+            switch_info = self._switch_account_profile_if_needed(res.get("username"))
+            res["account_switch"] = switch_info
+            try:
+                solved_ids = self.client.fetch_solved_challenge_ids(gid=self.config.gid)
+                marked = self.db.mark_remote_solved_ids(solved_ids, now=time.time())
+                res["remote_solved_marked"] = marked
+            except Exception as exc:
+                res["solved_sync_warning"] = str(exc)
         self.db.log_event(
             "auth",
             f"更新 Cookie：{res.get('message')}（用户：{res.get('username') or '未知'}）",
@@ -1350,9 +1446,10 @@ class BugkuService:
         script_exts = {".py", ".sh", ".js", ".ts", ".c", ".cpp", ".go", ".rb", ".sage", ".ps1"}
         if ws.is_dir():
             for sp in sorted(ws.rglob("*")):
-                if sp.is_file() and sp.suffix.lower() in script_exts and not str(sp.relative_to(ws)).startswith("attachments"):
+                rel_sp = str(sp.relative_to(ws)).replace("\\", "/")
+                if sp.is_file() and sp.suffix.lower() in script_exts and not rel_sp.startswith("attachments") and not is_junk_path(rel_sp):
                     try:
-                        existing_scripts.append({"file": str(sp.relative_to(ws)).replace("\\", "/"), "size": sp.stat().st_size})
+                        existing_scripts.append({"file": rel_sp, "size": sp.stat().st_size})
                     except OSError:
                         pass
         prior_events = [
