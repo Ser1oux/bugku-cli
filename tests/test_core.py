@@ -188,6 +188,9 @@ class FakeBugkuClient:
             return {"code": 1, "msg": "恭喜您，回答正确！", "url": "/challenges/index/gid/2.html"}
         return {"code": 0, "msg": "flag错误"}
 
+    def check_auth(self) -> dict[str, Any]:
+        return {"authenticated": True, "username": "tester"}
+
     def download_attachment(self, url: str, dest_dir: Path) -> Path:
         dest_dir.mkdir(parents=True, exist_ok=True)
         out = dest_dir / "challenge.zip"
@@ -598,6 +601,7 @@ def test_auto_skip_cloud_drive_broken_scene_timeout_and_min_solves(tmp_path: Pat
     res = svc.claim_next_and_start(worker_id="sub-1")
     assert res["challenge"]["id"] == 204
     assert [x["id"] for x in res["auto_skipped_challenges"]] == [201, 202, 203]
+    assert "recon" in res and "playbook" in res
     for sid in (201, 202, 203):
         c = svc.db.get_challenge(sid)
         assert c is not None and c["status"] == "skipped"
@@ -644,6 +648,63 @@ def test_auto_skip_cloud_drive_broken_scene_timeout_and_min_solves(tmp_path: Pat
     res_dup = svc.start_challenge(221, worker_id="sub-1")
     assert res_dup["already_solved"] is True
     assert svc.db.atomic_claim_next(worker_id="sub-3", min_solves=1) is None
+    svc.close()
+
+
+def test_v020_nova_static_version_toolkit_race_and_writeup(tmp_path: Path) -> None:
+    import base64
+    import codecs
+    from bugku_cli.recon import sanitize_text, win_to_wsl_path
+    from bugku_cli.toolkit import attack_rsa, decode_onion
+
+    cfg = AppConfig.load(root_dir=tmp_path)
+    tc = TestClient(create_app(cfg))
+    assert tc.get("/").status_code == 200
+    assert tc.get("/static/fonts.css").status_code == 200
+    assert tc.get("/static/BG.webp").status_code == 200
+    assert tc.get("/static/fonts/manrope-latin.woff2").status_code == 200
+    assert tc.get("/static/../app.py").status_code == 404
+    ov = tc.get("/api/overview").json()
+    assert ov.get("version") == "0.2.0"
+
+    # Toolkit smoke
+    enc = base64.b64encode(codecs.encode("flag{bugku_kit_ok}", "rot_13").encode()).decode()
+    assert decode_onion(enc)["found_flag"] is True
+    n_f = 1000000007 * 1000000009
+    m_f = int.from_bytes(b"flag{bk}", "big")
+    assert attack_rsa(n=n_f, e=65537, c=pow(m_f, 65537, n_f))["solved"] is True
+    assert win_to_wsl_path(r"C:\Temp\a") == "/mnt/c/Temp/a"
+    assert "\ud800" not in sanitize_text("x\ud800y\x00")
+
+    # Race-solve + flag sanity guardrail + writeup export + category exclusion/strategy
+    fake = FakeBugkuClient()
+    svc = BugkuService(cfg, client=fake)  # type: ignore[arg-type]
+    svc.db.upsert_challenge_summary(
+        challenge_id=101,
+        title="Web Warmup",
+        gid=2,
+        contest_name="CISCN-2024",
+        contest_tag_id=131,
+        category="WEB",
+        tid=1,
+        score=100,
+        coin=0,
+        solves_count=50,
+        url="https://ctf.bugku.com/challenges/detail/id/101.html",
+        remote_solved=False,
+    )
+    r1 = svc.race_solve(101, worker_id="codex-race", download=False)
+    r2 = svc.race_solve(101, worker_id="zcode-race", download=False)
+    assert r1["race_mode"] is True and r1["racer_dir"] != r2["racer_dir"]
+    bad = svc.submit_flag(101, "Traceback (most recent call last):\nKeyError")
+    assert bad["sanity_blocked"] is True and bad["wrong_attempts"] == 0
+    ok = svc.submit_flag(101, "`flag{correct_101}`")
+    assert ok["correct"] is True
+    wu = svc.export_writeup(only_cli=True)
+    assert wu["solved_count"] == 1 and Path(wu["writeup_path"]).exists()
+    doc = svc.doctor()
+    assert doc["version"] == "0.2.0"
+    svc.close()
 
 
 def test_offline_deferral_sibling_linking_and_post_download_timer(tmp_path: Path) -> None:

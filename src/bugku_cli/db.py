@@ -3,11 +3,44 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
+
+
+CATEGORY_ALIASES: dict[str, tuple[str, ...]] = {
+    "crypto": ("crypto", "密码"),
+    "密码": ("crypto", "密码"),
+    "web": ("web",),
+    "pwn": ("pwn", "二进制"),
+    "二进制": ("pwn", "二进制"),
+    "misc": ("misc", "杂项"),
+    "杂项": ("misc", "杂项"),
+    "reverse": ("reverse", "rev", "逆向"),
+    "rev": ("reverse", "rev", "逆向"),
+    "逆向": ("reverse", "rev", "逆向"),
+    "forensics": ("forensics", "取证", "应急"),
+    "取证": ("forensics", "取证", "应急"),
+    "iot": ("iot",),
+}
+
+
+def _expand_category_tokens(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    tokens: list[str] = []
+    for part in re.split(r"[,;/，、]+", raw):
+        p = part.strip().lower()
+        if not p:
+            continue
+        aliases = CATEGORY_ALIASES.get(p, (p,))
+        for a in aliases:
+            if a not in tokens:
+                tokens.append(a)
+    return tokens
 
 
 SCHEMA_SQL = """
@@ -536,17 +569,18 @@ class Database:
         worker_id: str,
         contest: str | None = None,
         category: str | None = None,
+        exclude_category: str | None = None,
         offline_only: bool = False,
         include_paused: bool = False,
         only_deferred: bool = False,
+        strategy: str = "solves",
         min_solves: int = 1,
         now: float | None = None,
     ) -> dict[str, Any] | None:
         """Atomically reserve one available challenge for `worker_id` under BEGIN IMMEDIATE lock.
 
-        Prioritizes challenges with the most solvers (`solves_count DESC`) and by default requires
-        `solves_count >= min_solves` (1) so unsolved/broken 0-solve challenges are avoided.
-        When `only_deferred=True`, picks exclusively from the `deferred` (暂缓攻坚) partition.
+        Supports comma-separated `--category` / `--exclude-category` with CN/EN aliases and
+        `--strategy solves|roi|first-blood`.
         """
         ts = now or time.time()
         conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
@@ -564,27 +598,43 @@ class Database:
                 "remote_solved = 0",
             ]
             params: list[Any] = list(statuses)
-            if min_solves > 0:
+            eff_strategy = (strategy or "solves").strip().lower().replace("-", "_")
+            if min_solves > 0 and eff_strategy == "solves":
                 where.append("solves_count >= ?")
                 params.append(min_solves)
             if contest:
                 where.append("LOWER(contest_name) LIKE ?")
                 params.append(f"%{contest.lower()}%")
-            if category:
-                where.append("LOWER(category) = ?")
-                params.append(category.lower())
+            inc_tokens = _expand_category_tokens(category)
+            if inc_tokens:
+                sub = " OR ".join("LOWER(category) LIKE ?" for _ in inc_tokens)
+                where.append(f"({sub})")
+                params.extend(f"%{t}%" for t in inc_tokens)
+            exc_tokens = _expand_category_tokens(exclude_category)
+            if exc_tokens:
+                for t in exc_tokens:
+                    where.append("LOWER(category) NOT LIKE ?")
+                    params.append(f"%{t}%")
             if offline_only:
                 where.append("has_scene = 0")
                 where.append("LOWER(category) NOT IN ('web', 'pwn')")
             where_sql = " AND ".join(where)
+            if eff_strategy == "roi":
+                order_sql = (
+                    "CASE WHEN solves_count IN (1, 2) THEN 0 WHEN solves_count = 0 THEN 1 ELSE 2 END, "
+                    "CASE WHEN solves_count IN (1, 2) THEN solves_count ELSE 0 END ASC, "
+                    "CASE WHEN solves_count = 0 THEN COALESCE(score, 100) ELSE -(COALESCE(score, 100) * 1.0 / (1.0 + solves_count * 0.08)) END ASC, "
+                    "solves_count DESC, id ASC"
+                )
+            elif eff_strategy == "first_blood":
+                order_sql = "CASE WHEN solves_count = 0 THEN 0 ELSE 1 END, solves_count ASC, COALESCE(score, 100) ASC, id ASC"
+            else:
+                order_sql = "CASE status WHEN 'paused' THEN 0 ELSE 1 END, solves_count DESC, id ASC"
             row = conn.execute(
                 f"""
                 SELECT * FROM challenges
                 WHERE {where_sql}
-                ORDER BY
-                    CASE status WHEN 'paused' THEN 0 ELSE 1 END,
-                    solves_count DESC,
-                    id ASC
+                ORDER BY {order_sql}
                 LIMIT 1
                 """,
                 params,

@@ -3,714 +3,614 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Bugku · AI 自动刷题控制台</title>
+<meta name="color-scheme" content="dark" />
+<title>Bugku · AI 刷题控制台 · Ser1oux Nova</title>
+<link rel="stylesheet" href="/static/fonts.css" />
 <style>
+  /* ==========================================================================
+     Ser1oux Nova · Nocturnal Liquid Glass Design System
+     Adopted from ser1oux.cloud (Manrope + DM Mono + Acid Lime + Liquid Glass)
+     ========================================================================== */
   :root {
-    --bg: #070b14;
-    --bg-elev: rgba(15, 23, 42, 0.76);
-    --bg-elev-2: rgba(23, 33, 56, 0.85);
-    --bg-solid: #0f172a;
-    --border: rgba(148, 163, 184, 0.14);
-    --border-strong: rgba(148, 163, 184, 0.26);
-    --text: #f1f5f9;
-    --text-2: #cbd5e1;
-    --muted: #8b9bb4;
-    --accent: #38bdf8;
-    --accent-2: #6366f1;
-    --green: #10b981;
-    --green-soft: rgba(16, 185, 129, 0.15);
-    --yellow: #f59e0b;
-    --yellow-soft: rgba(245, 158, 11, 0.15);
-    --red: #f43f5e;
-    --red-soft: rgba(244, 63, 94, 0.15);
-    --purple: #a78bfa;
-    --cyan: #22d3ee;
-    --shadow: 0 12px 32px -12px rgba(2, 6, 23, 0.75);
-    --radius: 16px;
-    --radius-sm: 10px;
-  }
-  body.light {
-    --bg: #f1f5f9;
-    --bg-elev: rgba(255, 255, 255, 0.86);
-    --bg-elev-2: rgba(248, 250, 252, 0.96);
-    --bg-solid: #ffffff;
-    --border: rgba(15, 23, 42, 0.09);
-    --border-strong: rgba(15, 23, 42, 0.18);
-    --text: #0f172a;
-    --text-2: #334155;
-    --muted: #64748b;
-    --shadow: 0 10px 28px -12px rgba(15, 23, 42, 0.14);
+    --nv-ink: #f4f3ef;
+    --nv-ink-2: rgba(244, 243, 239, 0.78);
+    --nv-ink-3: rgba(244, 243, 239, 0.56);
+    --nv-ink-4: rgba(244, 243, 239, 0.38);
+    --nv-acid: #d7ff65;
+    --nv-acid-hover: #e2ff8a;
+    --nv-acid-ink: #0c0e12;
+    --nv-acid-soft: rgba(215, 255, 101, 0.14);
+    --nv-acid-border: rgba(215, 255, 101, 0.44);
+    --nv-blue: #2997ff;
+    --nv-green: #34d399;
+    --nv-warning: #ff9f0a;
+    --nv-warning-soft: rgba(255, 159, 10, 0.16);
+    --nv-danger: #ff453a;
+    --nv-danger-soft: rgba(255, 69, 58, 0.16);
+    --nv-purple: #c084fc;
+    --nv-purple-soft: rgba(192, 132, 252, 0.16);
+    --nv-cyan: #5eead4;
+
+    --nv-glass-pill: rgba(18, 22, 30, 0.52);
+    --nv-card-bg: rgba(13, 17, 26, 0.62);
+    --nv-card-sheen: linear-gradient(155deg, rgba(255, 255, 255, 0.065) 0%, rgba(255, 255, 255, 0.015) 100%);
+    --nv-inset: rgba(255, 255, 255, 0.06);
+    --nv-inset-hover: rgba(255, 255, 255, 0.11);
+    --nv-border: rgba(255, 255, 255, 0.13);
+    --nv-border-top: rgba(255, 255, 255, 0.24);
+    --nv-line: rgba(255, 255, 255, 0.10);
+    --nv-shadow:
+      0 24px 56px -14px rgba(0, 0, 0, 0.52),
+      inset 0 1px rgba(255, 255, 255, 0.16);
+    --nv-shadow-pill:
+      inset 0 1px rgba(255, 255, 255, 0.40),
+      inset 0 14px 24px -16px rgba(255, 255, 255, 0.26),
+      inset 0 -1px rgba(255, 255, 255, 0.06),
+      inset 0 -14px 26px -18px rgba(0, 0, 0, 0.55),
+      0 16px 44px rgba(0, 0, 0, 0.36);
+    --nv-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+    --text: var(--nv-ink);
+    --text-2: var(--nv-ink-2);
+    --muted: var(--nv-ink-3);
+    --accent: var(--nv-acid);
+    --green: var(--nv-green);
+    --yellow: var(--nv-warning);
+    --yellow-soft: var(--nv-warning-soft);
+    --red: var(--nv-danger);
+    --red-soft: var(--nv-danger-soft);
+    --purple: var(--nv-purple);
+    --cyan: var(--nv-cyan);
+    --bg-solid: rgba(12, 16, 24, 0.94);
+    --border: var(--nv-border);
+    --border-strong: rgba(255, 255, 255, 0.22);
+    --radius: 20px;
+
+    --font-sans: 'Manrope', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+    --font-mono: 'DM Mono', ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
   }
 
-  * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
+  body.light {
+    color-scheme: light;
+    --nv-ink: #111824;
+    --nv-ink-2: rgba(17, 24, 36, 0.78);
+    --nv-ink-3: rgba(17, 24, 36, 0.56);
+    --nv-ink-4: rgba(17, 24, 36, 0.40);
+    --nv-acid: #4d7c0f;
+    --nv-acid-hover: #3f6212;
+    --nv-acid-ink: #f7fee7;
+    --nv-acid-soft: rgba(77, 124, 15, 0.12);
+    --nv-acid-border: rgba(77, 124, 15, 0.36);
+    --nv-blue: #0284c7;
+    --nv-green: #059669;
+    --nv-warning: #d97706;
+    --nv-warning-soft: rgba(217, 119, 6, 0.14);
+    --nv-danger: #dc2626;
+    --nv-danger-soft: rgba(220, 38, 38, 0.12);
+    --nv-purple: #7c3aed;
+    --nv-purple-soft: rgba(124, 58, 237, 0.14);
+    --nv-cyan: #0d9488;
+    --nv-glass-pill: rgba(255, 255, 255, 0.74);
+    --nv-card-bg: rgba(255, 255, 255, 0.78);
+    --nv-card-sheen: linear-gradient(155deg, rgba(255, 255, 255, 0.65) 0%, rgba(240, 245, 252, 0.25) 100%);
+    --nv-inset: rgba(15, 23, 42, 0.05);
+    --nv-inset-hover: rgba(15, 23, 42, 0.09);
+    --nv-border: rgba(15, 23, 42, 0.10);
+    --nv-border-top: rgba(255, 255, 255, 0.85);
+    --nv-line: rgba(15, 23, 42, 0.08);
+    --nv-shadow: 0 18px 44px -14px rgba(15, 23, 42, 0.16), inset 0 1px rgba(255, 255, 255, 0.85);
+    --nv-shadow-pill: inset 0 1px rgba(255, 255, 255, 0.95), inset 0 -1px rgba(15, 23, 42, 0.06), 0 14px 36px rgba(15, 23, 42, 0.14);
+    --bg-solid: rgba(255, 255, 255, 0.95);
+    --border-strong: rgba(15, 23, 42, 0.16);
+    --text: var(--nv-ink);
+    --text-2: var(--nv-ink-2);
+    --muted: var(--nv-ink-3);
+    --accent: var(--nv-acid);
+    --green: var(--nv-green);
+    --yellow: var(--nv-warning);
+    --yellow-soft: var(--nv-warning-soft);
+    --red: var(--nv-danger);
+    --red-soft: var(--nv-danger-soft);
+    --purple: var(--nv-purple);
+    --cyan: var(--nv-cyan);
+    --border: var(--nv-border);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html { background: #111824; scroll-behavior: smooth; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.22) transparent; }
+  html::-webkit-scrollbar, body::-webkit-scrollbar { width: 8px; height: 8px; }
+  html::-webkit-scrollbar-track, body::-webkit-scrollbar-track { background: transparent; }
+  html::-webkit-scrollbar-thumb, body::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.20); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
+
   body {
-    margin: 0;
-    min-height: 100vh;
-    background-color: var(--bg);
-    background-image:
-      radial-gradient(ellipse 80% 50% at 15% -10%, rgba(56, 189, 248, 0.14), transparent 60%),
-      radial-gradient(ellipse 65% 45% at 88% -5%, rgba(99, 102, 241, 0.14), transparent 58%),
-      radial-gradient(ellipse 50% 35% at 50% 105%, rgba(16, 185, 129, 0.08), transparent 60%);
-    color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-    line-height: 1.5;
-    -webkit-font-smoothing: antialiased;
+    margin: 0; min-height: 100vh; font-family: var(--font-sans); font-size: 14.5px; line-height: 1.55;
+    color: var(--nv-ink); background: #111824; overflow-x: clip;
+    -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility; font-synthesis: none;
   }
-  body.light {
-    background-image:
-      radial-gradient(ellipse 80% 50% at 15% -10%, rgba(56, 189, 248, 0.18), transparent 60%),
-      radial-gradient(ellipse 65% 45% at 88% -5%, rgba(99, 102, 241, 0.14), transparent 58%);
-  }
+  body.light { background: #e8eef5; }
 
-  a { color: var(--accent); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  .mono { font-family: ui-monospace, SFMono-Regular, Consolas, "Cascadia Mono", Menlo, monospace; font-variant-numeric: tabular-nums; }
+  .bg-image { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 48%; z-index: 0; pointer-events: none; transform: translateZ(0); backface-visibility: hidden; }
+  .bg-overlay { position: fixed; inset: 0; z-index: 1; pointer-events: none; transform: translateZ(0); background: linear-gradient(180deg, rgba(6,10,16,0.38) 0%, rgba(6,10,16,0.34) 42%, rgba(6,10,16,0.62) 100%); }
+  body.light .bg-overlay { background: linear-gradient(180deg, rgba(240,245,251,0.72) 0%, rgba(238,243,250,0.80) 48%, rgba(232,238,246,0.88) 100%); }
+  body::before { content: ''; position: fixed; inset: 0; z-index: 2; opacity: 0.045; pointer-events: none; transform: translateZ(0); background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.95' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.4'/%3E%3C/svg%3E"); }
+  .app-shell { position: relative; z-index: 5; }
+
+  a { color: var(--nv-acid); text-decoration: none; transition: opacity 0.18s var(--nv-ease); }
+  a:hover { opacity: 0.88; text-decoration: underline; text-underline-offset: 3px; }
+  code { font-family: var(--font-mono); font-size: 0.92em; padding: 1px 6px; border-radius: 6px; background: var(--nv-inset); border: 1px solid var(--nv-line); color: var(--nv-ink); }
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
   .num { font-variant-numeric: tabular-nums; }
 
-  /* Top Sticky Glass Navbar */
+  /* Floating Liquid Glass Capsule Topbar */
+  .topbar-wrap { position: sticky; top: 14px; z-index: 60; max-width: 1480px; margin: 0 auto; padding: 14px 22px 0; }
   .topbar {
-    position: sticky; top: 0; z-index: 40;
-    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-    background: rgba(7, 11, 20, 0.72);
-    border-bottom: 1px solid var(--border);
+    position: relative; isolation: isolate;
+    background: var(--nv-glass-pill);
+    backdrop-filter: blur(26px) saturate(1.9) brightness(1.12); -webkit-backdrop-filter: blur(26px) saturate(1.9) brightness(1.12);
+    border: 1px solid rgba(255,255,255,0.17); border-radius: 26px; box-shadow: var(--nv-shadow-pill);
+    padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+    animation: nvFadeDown 0.42s var(--nv-ease) backwards;
   }
-  body.light .topbar { background: rgba(255, 255, 255, 0.78); }
-  .topbar-inner {
-    max-width: 1440px; margin: 0 auto; padding: 12px 24px;
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-  }
-  .brand { display: flex; align-items: center; gap: 12px; }
+  body.light .topbar { border-color: rgba(255,255,255,0.72); }
+  @keyframes nvFadeDown { from { opacity: 0; transform: translate3d(0,-10px,0); } to { opacity: 1; transform: translate3d(0,0,0); } }
+  @keyframes nvFadeUp { from { opacity: 0; transform: translate3d(0,12px,0); } to { opacity: 1; transform: translate3d(0,0,0); } }
+  @keyframes pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.38; transform: scale(0.88); } }
+
+  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
   .brand-logo {
-    width: 38px; height: 38px; border-radius: 11px;
-    background: linear-gradient(135deg, #0ea5e9 0%, #6366f1 55%, #10b981 100%);
+    width: 38px; height: 38px; border-radius: 13px; flex-shrink: 0;
+    background: rgba(215,255,101,0.13); border: 1px solid var(--nv-acid-border);
+    box-shadow: inset 0 1px rgba(255,255,255,0.30), 0 8px 20px -6px rgba(215,255,101,0.25);
     display: flex; align-items: center; justify-content: center;
-    font-weight: 800; font-size: 16px; color: #fff; letter-spacing: -0.5px;
-    box-shadow: 0 6px 18px -4px rgba(56, 189, 248, 0.45);
-    flex-shrink: 0;
+    font-family: var(--font-mono); font-weight: 500; font-size: 13.5px; color: var(--nv-acid);
   }
-  .brand-title { font-size: 17px; font-weight: 700; letter-spacing: 0.2px; display: flex; align-items: center; gap: 8px; }
-  .live-dot {
-    display: inline-flex; align-items: center; gap: 5px;
-    font-size: 11px; font-weight: 600; color: var(--green);
-    background: var(--green-soft); border: 1px solid rgba(16, 185, 129, 0.3);
-    padding: 2px 8px; border-radius: 999px;
-  }
-  .live-dot::before {
-    content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--green);
-    animation: pulse 2s infinite;
-  }
-  @keyframes pulse {
-    0%, 100% { opacity: 1; transform: scale(1); }
-    50% { opacity: 0.45; transform: scale(0.85); }
-  }
-  .brand-sub { font-size: 12px; color: var(--muted); margin-top: 1px; }
+  body.light .brand-logo { background: var(--nv-acid); color: var(--nv-acid-ink); border-color: transparent; }
+  .brand-title { font-size: 15.5px; font-weight: 700; letter-spacing: -0.02em; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--nv-ink); }
+  .brand-sub { font-family: var(--font-mono); font-size: 11.5px; color: var(--nv-ink-3); margin-top: 1px; }
+  .ver-pill { display: inline-flex; align-items: center; font-size: 10.5px; font-weight: 500; color: var(--nv-ink-3); background: var(--nv-inset); border: 1px solid var(--nv-line); padding: 2px 8px; border-radius: 999px; letter-spacing: 0.03em; }
+  .live-dot { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; color: var(--nv-acid); background: var(--nv-acid-soft); border: 1px solid var(--nv-acid-border); padding: 2px 9px; border-radius: 999px; }
+  .live-dot::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--nv-acid); box-shadow: 0 0 8px rgba(215,255,101,0.8); animation: pulse 2.2s infinite; }
 
-  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 
-  /* Buttons & Inputs */
+  /* Controls */
   button, select, input, textarea {
-    font-family: inherit;
-    background: var(--bg-elev-2);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    padding: 7px 13px;
-    font-size: 13px;
-    outline: none;
-    transition: all 0.16s ease;
+    font-family: var(--font-sans); font-size: 13px; color: var(--nv-ink);
+    background: rgba(8,12,20,0.50); border: 1px solid rgba(255,255,255,0.15); border-radius: 12px; padding: 7px 12px; outline: none;
+    transition: background 0.2s var(--nv-ease), border-color 0.2s var(--nv-ease), color 0.2s var(--nv-ease), transform 0.22s var(--nv-ease);
   }
-  input:focus, select:focus, textarea:focus {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.15);
-  }
+  body.light button, body.light select, body.light input, body.light textarea { background: rgba(255,255,255,0.78); border-color: rgba(15,23,42,0.13); }
+  select option { background: #121722; color: #f4f3ef; }
+  body.light select option { background: #ffffff; color: #111824; }
+  input::placeholder, textarea::placeholder { color: var(--nv-ink-4); }
+  input:focus, select:focus, textarea:focus { background: rgba(10,14,24,0.74); border-color: var(--nv-acid-border); box-shadow: 0 0 0 3px rgba(215,255,101,0.14); }
+
   button {
-    cursor: pointer; font-weight: 500;
+    cursor: pointer; font-weight: 600; border-radius: 999px; padding: 7px 14px;
     display: inline-flex; align-items: center; gap: 6px;
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); box-shadow: inset 0 1px rgba(255,255,255,0.18);
   }
-  button:hover { border-color: var(--border-strong); transform: translateY(-1px); }
-  button:active { transform: translateY(0); }
-  button.primary {
-    background: linear-gradient(135deg, #0284c7, #4f46e5);
-    border-color: rgba(99, 102, 241, 0.6); color: #fff;
-    box-shadow: 0 4px 14px -4px rgba(56, 189, 248, 0.5);
-  }
-  button.primary:hover { filter: brightness(1.08); }
-  button.emerald {
-    background: linear-gradient(135deg, #059669, #10b981);
-    border-color: rgba(16, 185, 129, 0.6); color: #fff;
-    box-shadow: 0 4px 14px -4px rgba(16, 185, 129, 0.45);
-  }
-  button.emerald:hover { filter: brightness(1.06); }
-  button.danger {
-    background: rgba(244, 63, 94, 0.16);
-    border-color: rgba(244, 63, 94, 0.45); color: #fda4af;
-  }
-  body.light button.danger { color: #be123c; background: rgba(244, 63, 94, 0.1); }
-  button.danger:hover { background: rgba(244, 63, 94, 0.28); }
-  button.ghost { background: transparent; border-color: transparent; }
-  button.ghost:hover { background: var(--bg-elev-2); border-color: var(--border); }
-  button.sm { padding: 4px 10px; font-size: 12px; border-radius: 8px; }
+  body.light button { background: rgba(255,255,255,0.76); border-color: rgba(15,23,42,0.12); box-shadow: inset 0 1px rgba(255,255,255,0.9); }
+  button:hover { background: rgba(255,255,255,0.15); border-color: rgba(255,255,255,0.30); transform: translateY(-1px); }
+  button:focus:not(:focus-visible), a:focus:not(:focus-visible) { outline: none; }
+  button:focus-visible, a:focus-visible { outline: 2px solid var(--nv-acid); outline-offset: 2px; }
   button:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 
-  .account-btn {
-    border-radius: 999px; padding: 5px 12px 5px 6px;
-    background: var(--bg-elev-2); border: 1px solid var(--border-strong);
-  }
-  .account-avatar {
-    width: 24px; height: 24px; border-radius: 50%;
-    background: linear-gradient(135deg, #10b981, #0ea5e9);
-    color: #fff; font-weight: 700; font-size: 12px;
-    display: inline-flex; align-items: center; justify-content: center;
-  }
+  button.primary, body.light button.primary { background: var(--nv-acid); border-color: transparent; color: var(--nv-acid-ink); font-weight: 700; box-shadow: 0 10px 24px -8px rgba(215,255,101,0.48), inset 0 1px rgba(255,255,255,0.55); }
+  button.primary:hover, body.light button.primary:hover { background: var(--nv-acid-hover); color: var(--nv-acid-ink); }
+  button.emerald, body.light button.emerald { background: var(--nv-acid-soft); border-color: var(--nv-acid-border); color: var(--nv-acid); }
+  button.emerald:hover { background: rgba(215,255,101,0.22); border-color: var(--nv-acid); }
+  button.violet { background: rgba(192,132,252,0.15); border-color: rgba(192,132,252,0.38); color: #e9d5ff; }
+  body.light button.violet { color: #6d28d9; background: rgba(124,58,237,0.12); }
+  button.danger { background: rgba(255,69,58,0.18); border-color: rgba(255,69,58,0.46); color: #ffd0cd; }
+  body.light button.danger { color: #b91c1c; background: rgba(220,38,38,0.12); }
+  button.ghost, body.light button.ghost { background: transparent; border-color: transparent; box-shadow: none; color: var(--nv-ink-2); }
+  button.ghost:hover, body.light button.ghost:hover { background: var(--nv-inset-hover); color: var(--nv-ink); transform: none; }
+  button.sm { padding: 5px 12px; font-size: 12px; }
 
-  .wrap { max-width: 1440px; margin: 0 auto; padding: 20px 24px 56px; }
+  .account-btn { background: rgba(255,255,255,0.09); border-color: rgba(255,255,255,0.20); padding: 4px 13px 4px 5px; }
+  .account-avatar { width: 24px; height: 24px; border-radius: 50%; background: var(--nv-acid); color: var(--nv-acid-ink); font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
 
-  /* Cards */
+  /* Layout & Liquid Glass Cards (zero wrapper transform -> zero Chromium backdrop-filter seam!) */
+  .wrap { max-width: 1480px; margin: 0 auto; padding: 18px 22px 54px; }
   .card {
-    background: var(--bg-elev);
-    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 18px 20px;
-    box-shadow: var(--shadow);
-    margin-bottom: 18px;
+    background: var(--nv-card-bg); background-image: var(--nv-card-sheen);
+    backdrop-filter: blur(22px) saturate(1.55); -webkit-backdrop-filter: blur(22px) saturate(1.55);
+    border: 1px solid var(--nv-border); border-top-color: var(--nv-border-top); border-radius: var(--radius);
+    padding: 18px 22px; margin-bottom: 18px; box-shadow: var(--nv-shadow);
+    animation: nvFadeUp 0.46s var(--nv-ease) backwards;
   }
-  .card-head {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 10px; margin-bottom: 14px;
-  }
-  .card-head h2 {
-    margin: 0; font-size: 15px; font-weight: 700;
-    display: flex; align-items: center; gap: 8px; letter-spacing: 0.2px;
-  }
+  .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+  .card-head h2 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
 
-  /* Sync Banner */
-  .sync-banner {
-    background: linear-gradient(90deg, rgba(14, 165, 233, 0.16), rgba(99, 102, 241, 0.14));
-    border: 1px solid rgba(56, 189, 248, 0.35);
-    border-radius: var(--radius-sm); padding: 10px 16px; margin-bottom: 16px;
-    font-size: 13px; display: none; align-items: center; justify-content: space-between;
-  }
+  .sync-banner { background: var(--nv-acid-soft); border: 1px solid var(--nv-acid-border); border-radius: 16px; padding: 11px 18px; margin-bottom: 16px; font-size: 13px; display: none; align-items: center; justify-content: space-between; backdrop-filter: blur(18px); }
   .sync-banner.show { display: flex; }
+  .login-card { display: none; border-color: rgba(41,151,255,0.45); }
 
-  /* Inline Login Card */
-  .login-card {
-    display: none;
-    border-color: rgba(56, 189, 248, 0.45);
-    background: linear-gradient(135deg, rgba(14, 27, 50, 0.92), rgba(22, 34, 64, 0.88));
-  }
-  body.light .login-card {
-    background: linear-gradient(135deg, rgba(240, 249, 255, 0.95), rgba(238, 242, 255, 0.95));
-  }
-
-  /* Hero Section: Progress Donut + KPI Bento */
-  .hero-grid {
-    display: grid; grid-template-columns: 340px 1fr; gap: 16px; margin-bottom: 18px;
-  }
-  @media (max-width: 1060px) { .hero-grid { grid-template-columns: 1fr; } }
-
-  .donut-card {
-    margin-bottom: 0;
-    display: flex; align-items: center; gap: 18px;
-    background: linear-gradient(145deg, rgba(15, 23, 42, 0.86), rgba(15, 32, 56, 0.78));
-    border-color: rgba(56, 189, 248, 0.22);
-  }
-  body.light .donut-card {
-    background: linear-gradient(145deg, #ffffff, #f0f9ff);
-  }
+  /* Hero Bento */
+  .hero-grid { display: grid; grid-template-columns: 365px 1fr; gap: 16px; margin-bottom: 18px; }
+  @media (max-width: 1120px) { .hero-grid { grid-template-columns: 1fr; } }
+  .donut-card { margin-bottom: 0; display: flex; align-items: center; gap: 22px; background: rgba(14,18,28,0.66); background-image: var(--nv-card-sheen); }
+  body.light .donut-card { background: rgba(255,255,255,0.84); }
   .donut-wrap { position: relative; width: 122px; height: 122px; flex-shrink: 0; }
   .donut-wrap svg { transform: rotate(-90deg); width: 122px; height: 122px; }
-  .donut-center {
-    position: absolute; inset: 0; display: flex; flex-direction: column;
-    align-items: center; justify-content: center; text-align: center;
-  }
-  .donut-pct { font-size: 23px; font-weight: 800; line-height: 1.1; }
-  .donut-lbl { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .donut-track { stroke: rgba(255,255,255,0.11); }
+  body.light .donut-track { stroke: rgba(15,23,42,0.10); }
+  .donut-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .donut-pct { font-size: 23px; font-weight: 800; line-height: 1.1; letter-spacing: -0.03em; }
+  .donut-lbl { font-size: 10.5px; color: var(--nv-ink-3); margin-top: 3px; }
   .donut-stats { flex: 1; min-width: 0; }
-  .donut-big { font-size: 26px; font-weight: 800; line-height: 1.15; }
-  .donut-big span { font-size: 14px; font-weight: 500; color: var(--muted); }
+  .donut-big { font-size: 28px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.15; margin-top: 2px; }
+  .donut-big span { font-size: 14px; font-weight: 600; color: var(--muted); }
   .legend-list { margin-top: 10px; display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; }
-  .legend-row { display: flex; align-items: center; justify-content: space-between; color: var(--text-2); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+  .legend-row { display: flex; align-items: center; justify-content: space-between; color: var(--nv-ink-2); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; margin-right: 7px; }
 
-  .kpi-bento {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;
-  }
-  @media (max-width: 820px) { .kpi-bento { grid-template-columns: repeat(2, 1fr); } }
+  .kpi-bento { display: grid; grid-template-columns: repeat(4, 1fr); gap: 13px; }
+  @media (max-width: 860px) { .kpi-bento { grid-template-columns: repeat(2, 1fr); } }
   .kpi {
-    background: var(--bg-elev); backdrop-filter: blur(12px);
-    border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 15px 17px; box-shadow: var(--shadow);
-    display: flex; flex-direction: column; justify-content: space-between;
-    position: relative; overflow: hidden;
-    transition: border-color 0.16s ease, transform 0.14s ease;
+    background: var(--nv-card-bg); background-image: var(--nv-card-sheen);
+    backdrop-filter: blur(22px) saturate(1.55); -webkit-backdrop-filter: blur(22px) saturate(1.55);
+    border: 1px solid var(--nv-border); border-top-color: var(--nv-border-top); border-radius: var(--radius);
+    padding: 16px 18px; box-shadow: var(--nv-shadow);
+    display: flex; flex-direction: column; justify-content: space-between; position: relative;
+    animation: nvFadeUp 0.46s var(--nv-ease) backwards;
+    transition: transform 0.24s var(--nv-ease), border-color 0.22s var(--nv-ease);
   }
+  .kpi::after { content: ""; position: absolute; top: 0; left: 18px; right: 18px; height: 2px; border-radius: 999px; background: var(--kpi-accent, transparent); opacity: 0.85; }
   .kpi.clickable { cursor: pointer; }
-  .kpi.clickable:hover { border-color: rgba(167, 139, 250, 0.55); transform: translateY(-2px); }
-  .kpi::after {
-    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
-    background: var(--kpi-accent, transparent); opacity: 0.75;
-  }
-  .kpi .k-top { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); font-weight: 500; }
-  .kpi .k-val { font-size: 26px; font-weight: 800; margin: 8px 0 4px; letter-spacing: -0.4px; }
-  .kpi .k-sub { font-size: 12px; color: var(--muted); }
+  .kpi.clickable:hover { border-color: rgba(192,132,252,0.55); transform: translateY(-2px); }
+  .kpi .k-top { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--nv-ink-3); font-weight: 600; }
+  .kpi .k-val { font-size: 27px; font-weight: 800; letter-spacing: -0.03em; margin: 10px 0 4px; line-height: 1.1; }
+  .kpi .k-sub { font-size: 11.5px; color: var(--nv-ink-3); }
 
-  /* Live Operations Deck */
-  .live-bar {
-    display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; margin-bottom: 18px;
-  }
-  @media (max-width: 980px) { .live-bar { grid-template-columns: 1fr; } }
-  .deck-card {
-    margin-bottom: 0; display: flex; flex-direction: column; justify-content: space-between;
-  }
-  .deck-card.active-border { border-color: rgba(245, 158, 11, 0.48); box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.14), var(--shadow); }
-  .deck-card.scene-border { border-color: rgba(34, 211, 238, 0.48); box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.14), var(--shadow); }
-
-  .active-list { display: flex; flex-direction: column; gap: 9px; width: 100%; }
-  .active-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(245, 158, 11, 0.25);
-    border-radius: 12px; padding: 10px 13px;
-  }
-  body.light .active-row { background: rgba(254, 243, 199, 0.4); }
-  .worker-badge {
-    display: inline-flex; align-items: center; gap: 4px;
-    padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700;
-    background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35);
-    margin-right: 6px;
-  }
-  body.light .worker-badge { color: #0369a1; background: rgba(14, 165, 233, 0.12); }
-  .timer-pill-sm {
-    font-size: 14px; font-weight: 700; color: var(--yellow);
-    background: var(--yellow-soft); border: 1px solid rgba(245, 158, 11, 0.35);
-    padding: 4px 10px; border-radius: 999px; white-space: nowrap;
-  }
-  .scene-pill {
-    font-size: 13px; font-weight: 700; color: var(--cyan);
-    background: rgba(34, 211, 238, 0.14); border: 1px solid rgba(34, 211, 238, 0.35);
-    padding: 4px 11px; border-radius: 999px; white-space: nowrap;
-  }
-  .empty-deck {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 12px 14px; border-radius: 12px;
-    background: rgba(148, 163, 184, 0.06); border: 1px dashed var(--border-strong);
-    color: var(--muted); font-size: 13px;
-  }
-
-  /* Category & Contest Breakdown */
+  /* Live Decks & Two-Col */
+  .live-bar { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; margin-bottom: 18px; }
   .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 18px; }
-  @media (max-width: 1024px) { .two-col { grid-template-columns: 1fr; } }
+  @media (max-width: 1024px) { .live-bar, .two-col { grid-template-columns: 1fr; } }
+  .deck-card { margin-bottom: 0; display: flex; flex-direction: column; justify-content: space-between; }
+  .deck-card.active-border { border-color: rgba(255,159,10,0.48); }
+  .deck-card.scene-border { border-color: rgba(94,234,212,0.48); }
+  .active-list { display: flex; flex-direction: column; gap: 8px; }
+  .active-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(8,12,20,0.56); border: 1px solid rgba(255,159,10,0.30); border-radius: 14px; padding: 10px 14px; }
+  body.light .active-row { background: rgba(254,243,199,0.52); }
+  .worker-badge { display: inline-flex; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 500; background: var(--nv-acid-soft); color: var(--nv-acid); border: 1px solid var(--nv-acid-border); margin-right: 6px; }
+  .timer-pill-sm { font-size: 12.5px; font-weight: 600; color: var(--nv-warning); background: var(--nv-warning-soft); border: 1px solid rgba(255,159,10,0.32); padding: 4px 11px; border-radius: 999px; white-space: nowrap; }
+  .scene-pill { font-size: 12.5px; font-weight: 600; color: var(--nv-cyan); background: rgba(94,234,212,0.14); border: 1px solid rgba(94,234,212,0.32); padding: 4px 11px; border-radius: 999px; }
+  .empty-deck { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 16px; border-radius: 14px; background: var(--nv-inset); border: 1px dashed rgba(255,255,255,0.16); color: var(--nv-ink-3); font-size: 13px; }
 
-  .cat-item {
-    padding: 10px 12px; border-radius: 12px; cursor: pointer;
-    border: 1px solid transparent; transition: all 0.15s ease;
-    margin-bottom: 6px; background: rgba(148, 163, 184, 0.04);
-  }
+  /* Categories & Pills */
+  .cat-item { padding: 11px 13px; border-radius: 14px; cursor: pointer; background: var(--nv-inset); border: 1px solid rgba(255,255,255,0.08); margin-bottom: 8px; transition: background 0.2s var(--nv-ease), border-color 0.2s var(--nv-ease), transform 0.2s var(--nv-ease); }
   .cat-item:last-child { margin-bottom: 0; }
-  .cat-item:hover { background: rgba(56, 189, 248, 0.08); border-color: rgba(56, 189, 248, 0.25); }
-  .cat-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 13px; }
-  .bar-bg { height: 7px; background: rgba(148, 163, 184, 0.16); border-radius: 999px; overflow: hidden; display: flex; }
-  .bar-cli { height: 100%; background: linear-gradient(90deg, #10b981, #34d399); transition: width 0.35s ease; }
-  .bar-hist { height: 100%; background: linear-gradient(90deg, #38bdf8, #818cf8); transition: width 0.35s ease; }
-  .cat-sub { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-top: 5px; }
+  .cat-item:hover { background: var(--nv-inset-hover); border-color: var(--nv-acid-border); transform: translateY(-1px); }
+  .cat-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px; font-size: 13px; }
+  .bar-bg { height: 6px; background: rgba(255,255,255,0.11); border-radius: 999px; overflow: hidden; display: flex; }
+  .bar-cli { height: 100%; background: var(--nv-acid); }
+  .bar-hist { height: 100%; background: var(--nv-blue); }
+  .cat-sub { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--nv-ink-3); margin-top: 6px; }
 
-  /* Category color pills */
-  .cat-pill {
-    display: inline-block; padding: 2px 8px; border-radius: 6px;
-    font-size: 11.5px; font-weight: 700; letter-spacing: 0.2px;
-  }
-  .cat-MISC { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
-  .cat-Crypto { background: rgba(167, 139, 250, 0.18); color: #c4b5fd; }
-  .cat-Reverse { background: rgba(34, 211, 238, 0.16); color: #67e8f9; }
-  .cat-WEB { background: rgba(59, 130, 246, 0.18); color: #93c5fd; }
-  .cat-PWN { background: rgba(244, 63, 94, 0.18); color: #fda4af; }
-  .cat-Forensics { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; }
-  .cat-IOT { background: rgba(45, 212, 191, 0.18); color: #5eead4; }
-  .cat-Unknown { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
-  body.light .cat-MISC { color: #b45309; }
-  body.light .cat-Crypto { color: #6d28d9; }
-  body.light .cat-Reverse { color: #0e7490; }
-  body.light .cat-WEB { color: #1d4ed8; }
-  body.light .cat-PWN { color: #be123c; }
-  body.light .cat-Forensics { color: #047857; }
-  body.light .cat-IOT { color: #0f766e; }
+  .cat-pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-family: var(--font-mono); font-size: 11px; font-weight: 500; border: 1px solid rgba(255,255,255,0.12); }
+  .cat-MISC { background: rgba(255,159,10,0.16); color: #fbbf24; }
+  .cat-Crypto { background: rgba(192,132,252,0.16); color: #e9d5ff; }
+  .cat-Reverse { background: rgba(94,234,212,0.16); color: #5eead4; }
+  .cat-WEB { background: rgba(41,151,255,0.16); color: #7dd3fc; }
+  .cat-PWN { background: rgba(255,69,58,0.16); color: #ff8a80; }
+  .cat-Forensics { background: var(--nv-acid-soft); color: var(--nv-acid); }
+  .cat-IOT { background: rgba(45,212,191,0.16); color: #5eead4; }
+  .cat-Unknown { background: var(--nv-inset); color: var(--nv-ink-2); }
+  body.light .cat-MISC { color: #b45309; } body.light .cat-Crypto { color: #6d28d9; } body.light .cat-Reverse { color: #0e7490; } body.light .cat-WEB { color: #0369a1; } body.light .cat-PWN { color: #b91c1c; }
 
-  /* Filter Pills */
-  .pill-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-  .filter-pill {
-    padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
-    background: rgba(148, 163, 184, 0.09); color: var(--text-2);
-    border: 1px solid transparent; cursor: pointer;
-  }
-  .filter-pill:hover { background: rgba(148, 163, 184, 0.18); transform: none; }
-  .filter-pill.active {
-    background: rgba(56, 189, 248, 0.18); color: var(--accent);
-    border-color: rgba(56, 189, 248, 0.45);
-  }
+  .pill-bar { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 14px; }
+  .filter-pill { padding: 5px 13px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: var(--nv-inset); color: var(--nv-ink-2); border: 1px solid rgba(255,255,255,0.10); box-shadow: none; cursor: pointer; }
+  .filter-pill:hover { background: var(--nv-inset-hover); color: var(--nv-ink); transform: none; }
+  .filter-pill.active, body.light .filter-pill.active { background: var(--nv-acid-soft); color: var(--nv-acid); border-color: var(--nv-acid-border); }
+  .filter-pill.pill-deferred.active, body.light .filter-pill.pill-deferred.active { background: var(--nv-purple-soft); color: #e9d5ff; border-color: rgba(192,132,252,0.55); }
+  body.light .filter-pill.pill-deferred.active { color: #6d28d9; }
 
   /* Tables & Scrollboxes */
   .two-col .card { display: flex; flex-direction: column; }
   .scroll-box { max-height: 360px; overflow-y: auto; padding-right: 4px; }
-  .scroll-box.tall { flex: 1; max-height: 600px; }
-  .scroll-box::-webkit-scrollbar { width: 6px; height: 6px; }
-  .scroll-box::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 999px; }
+  .scroll-box.tall { flex: 1; max-height: 540px; }
   table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
-  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
-  th {
-    color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase;
-    letter-spacing: 0.4px; position: sticky; top: 0; background: var(--bg-solid); z-index: 2;
-    white-space: nowrap;
-  }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--nv-line); }
+  th { font-family: var(--font-mono); color: var(--nv-ink-3); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; position: sticky; top: 0; background: rgba(12,16,24,0.92); backdrop-filter: blur(12px); z-index: 2; white-space: nowrap; }
+  body.light th { background: rgba(248,250,252,0.94); }
   .nowrap { white-space: nowrap; }
-  tbody tr { transition: background 0.12s; }
-  tbody tr:hover td { background: rgba(56, 189, 248, 0.06); }
+  tbody tr:hover td { background: rgba(215,255,101,0.05); }
 
-  /* Status Badges */
-  .badge {
-    display: inline-flex; align-items: center; gap: 5px;
-    padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
-    white-space: nowrap;
-  }
+  .badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
   .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-  .b-todo { background: rgba(148, 163, 184, 0.14); color: #94a3b8; }
-  .b-in_progress { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
-  .b-paused { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }
-  .b-deferred { background: rgba(168, 85, 247, 0.22); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.35); }
-  .b-solved-cli { background: rgba(16, 185, 129, 0.18); color: #34d399; }
-  .b-solved-history { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }
-  .b-skipped { background: rgba(244, 63, 94, 0.18); color: #fb7185; }
-  .b-given_up { background: rgba(251, 113, 133, 0.14); color: #fda4af; }
-  body.light .b-solved-cli { color: #059669; }
-  body.light .b-solved-history { color: #0284c7; }
-  body.light .b-in_progress { color: #d97706; }
-  body.light .b-deferred { color: #7e22ce; background: rgba(168, 85, 247, 0.12); }
-  body.light .b-skipped { color: #e11d48; }
-  .filter-pill.pill-deferred.active {
-    background: rgba(168, 85, 247, 0.22); color: #d8b4fe;
-    border-color: rgba(168, 85, 247, 0.55);
-  }
-  body.light .filter-pill.pill-deferred.active { color: #7e22ce; }
+  .b-todo { background: rgba(255,255,255,0.09); color: var(--nv-ink-3); }
+  .b-in_progress { background: var(--nv-warning-soft); color: #fbbf24; }
+  .b-paused { background: rgba(41,151,255,0.16); color: #7dd3fc; }
+  .b-deferred { background: var(--nv-purple-soft); color: #e9d5ff; border: 1px solid rgba(192,132,252,0.36); }
+  .b-solved-cli { background: var(--nv-acid-soft); color: var(--nv-acid); border: 1px solid var(--nv-acid-border); }
+  .b-solved-history { background: rgba(41,151,255,0.16); color: #7dd3fc; }
+  .b-skipped { background: var(--nv-danger-soft); color: #ff8a80; }
+  .b-given_up { background: rgba(255,69,58,0.12); color: #fca5a5; }
+  body.light .b-solved-history, body.light .b-paused { color: #0369a1; }
+  body.light .b-deferred { color: #6d28d9; } body.light .b-skipped, body.light .b-given_up { color: #b91c1c; } body.light .b-in_progress { color: #b45309; }
 
   .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .pagination { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; font-size: 13px; color: var(--muted); }
 
-  /* Activity Timeline */
-  .event-item {
-    display: flex; align-items: flex-start; gap: 10px;
-    padding: 9px 6px; border-bottom: 1px solid var(--border); font-size: 12.5px;
-  }
-  .event-item:last-child { border-bottom: none; }
+  .event-item { display: flex; align-items: flex-start; gap: 10px; padding: 9px 6px; border-bottom: 1px solid var(--nv-line); font-size: 12.5px; }
   .event-time { color: var(--muted); white-space: nowrap; font-size: 11.5px; margin-top: 1px; }
-  .event-tag {
-    font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 6px;
-    white-space: nowrap; text-transform: uppercase; letter-spacing: 0.3px;
-  }
-  .et-submit_ok { background: rgba(16, 185, 129, 0.18); color: #34d399; }
-  .et-start, .et-resume { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
-  .et-defer { background: rgba(168, 85, 247, 0.22); color: #d8b4fe; }
-  .et-auto_skip, .et-submit_wrong, .et-error { background: rgba(244, 63, 94, 0.18); color: #fb7185; }
-  .et-sync, .et-download { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }
-  .et-default { background: rgba(148, 163, 184, 0.16); color: var(--text-2); }
+  .event-tag { font-family: var(--font-mono); font-size: 10px; font-weight: 500; padding: 2px 8px; border-radius: 999px; white-space: nowrap; text-transform: uppercase; border: 1px solid var(--nv-line); }
+  .et-submit_ok { background: var(--nv-acid-soft); color: var(--nv-acid); border-color: var(--nv-acid-border); }
+  .et-start, .et-resume { background: var(--nv-warning-soft); color: #fbbf24; }
+  .et-defer { background: var(--nv-purple-soft); color: #e9d5ff; }
+  .et-auto_skip, .et-submit_wrong, .et-error { background: var(--nv-danger-soft); color: #ff8a80; }
+  .et-sync, .et-download { background: rgba(41,151,255,0.16); color: #7dd3fc; }
+  .et-default { background: var(--nv-inset); color: var(--nv-ink-2); }
 
-  /* Modal & Toast */
-  .modal-backdrop {
-    position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72);
-    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
-    display: none; align-items: center; justify-content: center; z-index: 90; padding: 16px;
-  }
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(6,10,16,0.66); backdrop-filter: blur(10px); display: none; align-items: center; justify-content: center; z-index: 90; padding: 18px; }
   .modal-backdrop.open { display: flex; }
-  .modal {
-    background: var(--bg-solid); border: 1px solid var(--border-strong); border-radius: 18px;
-    max-width: 760px; width: 100%; max-height: 86vh; overflow-y: auto; padding: 22px 24px;
-    box-shadow: 0 24px 64px -16px rgba(0, 0, 0, 0.7);
-  }
-  .modal pre {
-    background: rgba(2, 6, 23, 0.65); border: 1px solid var(--border); border-radius: 10px;
-    padding: 12px 14px; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; color: var(--text-2);
-  }
-  body.light .modal pre { background: #f8fafc; }
+  .modal { background: rgba(14,18,28,0.90); backdrop-filter: blur(28px) saturate(1.8); border: 1px solid rgba(255,255,255,0.18); border-top-color: rgba(255,255,255,0.30); border-radius: 22px; max-width: 780px; width: 100%; max-height: 86vh; overflow-y: auto; padding: 24px 26px; box-shadow: 0 32px 72px rgba(0,0,0,0.62); }
+  body.light .modal { background: rgba(255,255,255,0.94); }
+  .modal pre { background: rgba(6,10,16,0.68); border: 1px solid var(--nv-line); border-radius: 12px; padding: 13px 15px; white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono); font-size: 12.5px; color: var(--nv-ink-2); }
+  body.light .modal pre { background: #f1f5f9; }
 
-  .toast {
-    position: fixed; right: 22px; bottom: 22px;
-    background: var(--bg-solid); border: 1px solid rgba(56, 189, 248, 0.55);
-    color: var(--text); padding: 11px 16px; border-radius: 12px; font-size: 13px;
-    box-shadow: 0 14px 34px -8px rgba(0, 0, 0, 0.6);
-    display: none; z-index: 100;
-  }
-  .toast.show { display: block; animation: toastIn 0.2s ease; }
-  @keyframes toastIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  .toast { position: fixed; right: 24px; bottom: 24px; background: rgba(18,22,32,0.90); backdrop-filter: blur(22px) saturate(1.7); border: 1px solid var(--nv-acid-border); color: var(--nv-ink); padding: 11px 18px; border-radius: 999px; font-size: 13px; font-weight: 500; box-shadow: 0 18px 44px rgba(0,0,0,0.46); display: none; z-index: 100; }
+  .toast.show { display: block; animation: nvFadeUp 0.24s var(--nv-ease) both; }
 </style>
 </head>
 <body>
 
-<!-- Sticky Frosted Topbar -->
-<header class="topbar">
-  <div class="topbar-inner">
-    <div class="brand">
-      <div class="brand-logo">BK</div>
-      <div>
-        <div class="brand-title">
-          Bugku AI 刷题控制台
-          <span class="live-dot">实时监控</span>
-        </div>
-        <div class="brand-sub" id="subInfo">正在加载本地题库与状态...</div>
-      </div>
-    </div>
+<img class="bg-image" src="/static/BG.webp" alt="" />
+<div class="bg-overlay"></div>
 
-    <div class="toolbar">
-      <button id="btnCookie" class="account-btn" onclick="openCookieModal()">登录 Bugku</button>
-      <button class="emerald" onclick="copyAgentPrompt()">✨ 复制多代理提示词</button>
-      <button class="primary" id="btnSyncQuick" onclick="triggerSync(5)">⚡ 快速同步</button>
-      <button id="btnSyncFull" onclick="triggerSync(null)">全量同步</button>
-      <button class="ghost" onclick="refreshAll()" title="立即刷新">↻ 刷新</button>
-      <button class="ghost" id="btnTheme" onclick="toggleTheme()" title="切换明暗主题">☀️</button>
-      <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer;">
-        <input type="checkbox" id="autoRefresh" checked style="padding:0;" /> 5s 自动刷新
-      </label>
-    </div>
-  </div>
-</header>
-
-<div class="wrap">
-  <div class="sync-banner" id="syncBanner">
-    <span id="syncText">同步中...</span>
-    <span class="mono" id="syncProgress"></span>
-  </div>
-
-  <!-- Inline Login Card (auto-shown when logged out) -->
-  <div class="card login-card" id="loginCard">
-    <div class="card-head" style="margin-bottom:12px;">
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        <h2 style="margin:0;">🔐 登录 Bugku 账号</h2>
-        <button id="tabBtnPass" class="primary sm" onclick="switchAuthTab('pass')">账号密码登录</button>
-        <button id="tabBtnCookie" class="sm" onclick="switchAuthTab('cookie')">粘贴 Cookie</button>
-      </div>
-      <div style="display:flex;gap:8px;">
-        <button class="sm" onclick="checkAuthStatus()">检测登录态</button>
-        <button class="sm danger" onclick="logoutLocal()">退出登录</button>
-        <button class="sm ghost" onclick="hideLoginCard()">收起</button>
-      </div>
-    </div>
-
-    <div id="authTabPass">
-      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
-        <input type="text" id="loginUser" placeholder="Bugku 账号 / 邮箱 / 手机" autocomplete="username" style="min-width:200px;flex:1;" />
-        <input type="password" id="loginPass" placeholder="密码（仅登录不落盘）" autocomplete="current-password" style="min-width:200px;flex:1;" />
-        <input type="text" id="loginVcode" placeholder="输入验证码" style="width:130px;" onkeydown="if(event.key==='Enter')submitPasswordLogin()" />
-        <img id="captchaImg" alt="点击刷新验证码" title="点击刷新验证码" onclick="loadCaptcha()"
-             style="height:36px;min-width:110px;border-radius:8px;border:1px solid var(--border-strong);cursor:pointer;background:#fff;object-fit:contain;" />
-        <button class="sm" onclick="loadCaptcha()">换一张</button>
-        <button class="primary" id="btnPassLogin" onclick="submitPasswordLogin()">立即登录</button>
-      </div>
-    </div>
-
-    <div id="authTabCookie" style="display:none;">
-      <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
-        快捷方式：在浏览器打开已登录的 <code>ctf.bugku.com</code>，按 F12 → Console 输入 <code>copy(document.cookie)</code> 回车，直接粘贴到下方即可：
-      </div>
-      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;">
-        <textarea id="cookieInput" rows="2" placeholder="直接 Ctrl+V 粘贴 Cookie（如 PHPSESSID=...; ...）" style="flex:1;min-width:300px;font-family:monospace;font-size:12.5px;resize:vertical;"></textarea>
-        <button class="primary" id="btnSaveCookie" onclick="saveCookie()">保存并校验</button>
-      </div>
-    </div>
-
-    <div id="cookieStatusMsg" style="font-size:12.5px;margin-top:8px;min-height:18px;color:var(--muted);"></div>
-  </div>
-
-  <!-- Hero Section: Completion Donut + KPI Bento -->
-  <div class="hero-grid">
-    <div class="card donut-card">
-      <div class="donut-wrap">
-        <svg viewBox="0 0 120 120">
-          <circle cx="60" cy="60" r="49" fill="none" stroke="rgba(148,163,184,0.14)" stroke-width="11"></circle>
-          <circle id="ringHist" cx="60" cy="60" r="49" fill="none" stroke="#38bdf8" stroke-width="11"
-                  stroke-dasharray="307.88" stroke-dashoffset="307.88" stroke-linecap="round"></circle>
-          <circle id="ringCli" cx="60" cy="60" r="49" fill="none" stroke="#10b981" stroke-width="11"
-                  stroke-dasharray="307.88" stroke-dashoffset="307.88" stroke-linecap="round"></circle>
-        </svg>
-        <div class="donut-center">
-          <div class="donut-pct num" id="kRate">0%</div>
-          <div class="donut-lbl">总完成率</div>
-        </div>
-      </div>
-      <div class="donut-stats">
-        <div style="font-size:12px;color:var(--muted);font-weight:600;">比赛真题总进度</div>
-        <div class="donut-big num"><span id="kSolved" style="font-size:28px;font-weight:800;color:var(--text);">0</span> <span>/ <span id="kTotal">0</span></span></div>
-        <div class="legend-list">
-          <div class="legend-row"><span><i class="dot" style="background:#10b981;"></i>AI / CLI 解出</span><strong class="mono" id="kSolvedCli">0</strong></div>
-          <div class="legend-row"><span><i class="dot" style="background:#38bdf8;"></i>账号历史已解</span><strong class="mono" id="kSolvedHist">0</strong></div>
-          <div class="legend-row"><span><i class="dot" style="background:#64748b;"></i>剩余待做</span><strong class="mono" id="kTodo">0</strong></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="kpi-bento">
-      <div class="kpi" style="--kpi-accent: linear-gradient(90deg, #f59e0b, #fbbf24);">
-        <div class="k-top"><span>并行运行中</span><span>⚡</span></div>
-        <div class="k-val num" style="color:var(--yellow);" id="kActive">0</div>
-        <div class="k-sub" id="kPausedSub">挂起 0 题</div>
-      </div>
-      <div class="kpi" style="--kpi-accent: linear-gradient(90deg, #38bdf8, #10b981);">
-        <div class="k-top"><span>累计投入总耗时</span><span>🕒</span></div>
-        <div class="k-val mono" style="font-size:21px;color:var(--accent);" id="kTotalTime">0s</div>
-        <div class="k-sub" id="kAvgTimeSub">CLI 均耗时 N/A · 限时 1h</div>
-      </div>
-      <div class="kpi clickable" onclick="jumpToDeferred()" title="点击筛选「暂缓攻坚」分区" style="--kpi-accent: linear-gradient(90deg, #8b5cf6, #c084fc);">
-        <div class="k-top"><span>暂缓攻坚（可复仇）</span><span>🧩</span></div>
-        <div class="k-val num" style="color:#c084fc;" id="kDeferred">0</div>
-        <div class="k-sub">能做但繁杂 · 点击筛选</div>
-      </div>
-      <div class="kpi" style="--kpi-accent: linear-gradient(90deg, #f43f5e, #fb7185);">
-        <div class="k-top"><span>环境跳过 / 不可解放弃</span><span>⏭</span></div>
-        <div class="k-val num" style="color:var(--red);" id="kSkipGiveup">0</div>
-        <div class="k-sub" id="kSkipSub">自动跳过 0 · 不可解放弃 0</div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Live Multi-Worker Operations Deck -->
-  <div class="live-bar">
-    <div class="card deck-card" id="currentChalCard">
-      <div class="card-head" style="margin-bottom:10px;">
-        <h2 id="curChalHeader">🔥 当前正在做的题（并行 0 题）</h2>
-        <span style="font-size:12px;color:var(--muted);">多子代理独立计时</span>
-      </div>
-      <div id="curChalList" class="active-list"></div>
-    </div>
-
-    <div class="card deck-card" id="activeSceneCard">
-      <div class="card-head" style="margin-bottom:10px;">
-        <h2>🐳 当前唯一活跃靶机</h2>
-        <span class="scene-pill mono" id="sceneCountdown" style="display:none;">--:--</span>
-      </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex:1;">
+<div class="app-shell">
+  <div class="topbar-wrap">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">BK</div>
         <div style="min-width:0;">
-          <div style="font-size:15px;font-weight:700;" id="sceneTitle">当前无运行中靶机</div>
-          <div class="mono" id="sceneTarget" style="font-size:12.5px;color:var(--muted);margin-top:4px;word-break:break-all;">全局最多同时运行 1 个动态靶机（离线题可无限并行）</div>
+          <div class="brand-title">
+            Bugku AI 刷题控制台
+            <span class="ver-pill mono" id="appVersion" title="当前 bugku-cli 版本">v0.2.0</span>
+            <span class="live-dot">实时监控</span>
+          </div>
+          <div class="brand-sub" id="subInfo">正在加载本地题库与状态...</div>
         </div>
-        <button class="sm danger" id="btnStopScene" style="display:none;flex-shrink:0;" onclick="stopScene()">关闭靶机</button>
       </div>
-    </div>
+
+      <div class="toolbar">
+        <button id="btnCookie" class="account-btn" onclick="openCookieModal()">登录 Bugku</button>
+        <button class="emerald" onclick="copyAgentPrompt()">✨ 复制多代理提示词</button>
+        <button class="violet" onclick="exportWriteup()">📄 导出 Write-up</button>
+        <button class="primary" id="btnSyncQuick" onclick="triggerSync(5)">⚡ 快速同步</button>
+        <button class="sm" id="btnSyncFull" onclick="triggerSync(null)">全量同步</button>
+        <button class="ghost" onclick="refreshAll()" title="立即刷新">↻</button>
+        <button class="ghost" id="btnTheme" onclick="toggleTheme()" title="切换明暗主题">☀️</button>
+        <label class="mono" style="font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer;padding:0 4px;">
+          <input type="checkbox" id="autoRefresh" checked style="padding:0;accent-color:var(--nv-acid);" /> 5s
+        </label>
+      </div>
+    </header>
   </div>
 
-  <!-- Category & Contest Breakdown -->
-  <div class="two-col">
-    <div class="card" style="margin-bottom:0;">
-      <div class="card-head">
-        <h2>📊 按题型分类进度</h2>
-        <span style="font-size:12px;color:var(--muted);">点击任意分类快速筛选下方题单</span>
-      </div>
-      <div id="catList"></div>
+  <div class="wrap">
+    <div class="sync-banner" id="syncBanner">
+      <span id="syncText">同步中...</span>
+      <span class="mono" id="syncProgress"></span>
     </div>
 
-    <div class="card" style="margin-bottom:0;">
-      <div class="card-head">
-        <h2>🏆 按赛事进度</h2>
-        <input type="text" id="contestSearch" placeholder="搜索赛事名称..." oninput="renderContests()" style="width:190px;" />
+    <!-- Inline Login Card -->
+    <div class="card login-card" id="loginCard">
+      <div class="card-head" style="margin-bottom:12px;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <h2 style="margin:0;">🔐 登录 Bugku 账号</h2>
+          <button id="tabBtnPass" class="primary sm" onclick="switchAuthTab('pass')">账号密码登录</button>
+          <button id="tabBtnCookie" class="sm" onclick="switchAuthTab('cookie')">粘贴 Cookie</button>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="sm" onclick="checkAuthStatus()">检测登录态</button>
+          <button class="sm danger" onclick="logoutLocal()">退出登录</button>
+          <button class="sm ghost" onclick="hideLoginCard()">收起</button>
+        </div>
       </div>
-      <div class="scroll-box tall">
+
+      <div id="authTabPass">
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+          <input type="text" id="loginUser" placeholder="Bugku 账号 / 邮箱 / 手机" autocomplete="username" style="min-width:200px;flex:1;" />
+          <input type="password" id="loginPass" placeholder="密码（仅登录不落盘）" autocomplete="current-password" style="min-width:200px;flex:1;" />
+          <input type="text" id="loginVcode" placeholder="输入验证码" style="width:130px;" onkeydown="if(event.key==='Enter')submitPasswordLogin()" />
+          <img id="captchaImg" alt="点击刷新验证码" title="点击刷新验证码" onclick="loadCaptcha()" style="height:36px;min-width:110px;border-radius:10px;border:1px solid var(--border-strong);cursor:pointer;background:#fff;object-fit:contain;" />
+          <button class="sm" onclick="loadCaptcha()">换一张</button>
+          <button class="primary" id="btnPassLogin" onclick="submitPasswordLogin()">立即登录</button>
+        </div>
+      </div>
+
+      <div id="authTabCookie" style="display:none;">
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
+          快捷方式：在浏览器打开已登录的 <code>ctf.bugku.com</code>，按 F12 → Console 输入 <code>copy(document.cookie)</code> 回车，直接粘贴到下方即可：
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;">
+          <textarea id="cookieInput" rows="2" placeholder="直接 Ctrl+V 粘贴 Cookie（如 PHPSESSID=...; ...）" style="flex:1;min-width:300px;font-family:var(--font-mono);font-size:12.5px;resize:vertical;"></textarea>
+          <button class="primary" id="btnSaveCookie" onclick="saveCookie()">保存并校验</button>
+        </div>
+      </div>
+
+      <div id="cookieStatusMsg" style="font-size:12.5px;margin-top:8px;min-height:18px;color:var(--muted);"></div>
+    </div>
+
+    <!-- Hero Section -->
+    <div class="hero-grid">
+      <div class="card donut-card">
+        <div class="donut-wrap">
+          <svg viewBox="0 0 120 120">
+            <circle class="donut-track" cx="60" cy="60" r="49" fill="none" stroke-width="10"></circle>
+            <circle id="ringHist" cx="60" cy="60" r="49" fill="none" stroke="#2997ff" stroke-width="10" stroke-dasharray="307.88" stroke-dashoffset="307.88" stroke-linecap="round"></circle>
+            <circle id="ringCli" cx="60" cy="60" r="49" fill="none" stroke="var(--nv-acid)" stroke-width="10" stroke-dasharray="307.88" stroke-dashoffset="307.88" stroke-linecap="round"></circle>
+          </svg>
+          <div class="donut-center">
+            <div class="donut-pct num" id="kRate">0%</div>
+            <div class="donut-lbl">总完成率</div>
+          </div>
+        </div>
+        <div class="donut-stats">
+          <div style="font-size:12px;color:var(--muted);font-weight:600;">比赛真题总进度</div>
+          <div class="donut-big num"><span id="kSolved" style="font-size:28px;font-weight:800;color:var(--text);">0</span> <span>/ <span id="kTotal">0</span></span></div>
+          <div class="legend-list">
+            <div class="legend-row"><span><i class="dot" style="background:var(--nv-acid);"></i>AI / CLI 解出</span><strong class="mono" id="kSolvedCli">0</strong></div>
+            <div class="legend-row"><span><i class="dot" style="background:#2997ff;"></i>账号历史已解</span><strong class="mono" id="kSolvedHist">0</strong></div>
+            <div class="legend-row"><span><i class="dot" style="background:rgba(255,255,255,0.35);"></i>剩余待做</span><strong class="mono" id="kTodo">0</strong></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="kpi-bento">
+        <div class="kpi" style="--kpi-accent: linear-gradient(90deg, #ff9f0a, #fbbf24);">
+          <div class="k-top"><span>并行运行中</span><span>⚡</span></div>
+          <div class="k-val num" style="color:var(--yellow);" id="kActive">0</div>
+          <div class="k-sub" id="kPausedSub">挂起 0 题</div>
+        </div>
+        <div class="kpi" style="--kpi-accent: linear-gradient(90deg, var(--nv-acid), #2997ff);">
+          <div class="k-top"><span>累计投入总耗时</span><span>🕒</span></div>
+          <div class="k-val mono" style="font-size:22px;color:var(--nv-acid);" id="kTotalTime">0s</div>
+          <div class="k-sub" id="kAvgTimeSub">CLI 均耗时 N/A · 限时 1h</div>
+        </div>
+        <div class="kpi clickable" onclick="jumpToDeferred()" title="点击筛选「暂缓攻坚」分区" style="--kpi-accent: linear-gradient(90deg, #a855f7, #e9d5ff);">
+          <div class="k-top"><span>暂缓攻坚（可复仇）</span><span>🧩</span></div>
+          <div class="k-val num" style="color:var(--purple);" id="kDeferred">0</div>
+          <div class="k-sub">能做但繁杂 · 点击筛选</div>
+        </div>
+        <div class="kpi" style="--kpi-accent: linear-gradient(90deg, #ff453a, #fb7185);">
+          <div class="k-top"><span>环境跳过 / 不可解放弃</span><span>⏭</span></div>
+          <div class="k-val num" style="color:var(--red);" id="kSkipGiveup">0</div>
+          <div class="k-sub" id="kSkipSub">自动跳过 0 · 不可解放弃 0</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Multi-Worker Operations Deck -->
+    <div class="live-bar">
+      <div class="card deck-card" id="currentChalCard">
+        <div class="card-head" style="margin-bottom:10px;">
+          <h2 id="curChalHeader">🔥 当前正在做的题（并行 0 题）</h2>
+          <span class="mono" style="font-size:11.5px;color:var(--muted);">多子代理独立计时</span>
+        </div>
+        <div id="curChalList" class="active-list"></div>
+      </div>
+
+      <div class="card deck-card" id="activeSceneCard">
+        <div class="card-head" style="margin-bottom:10px;">
+          <h2>🐳 当前唯一活跃靶机</h2>
+          <span class="scene-pill mono" id="sceneCountdown" style="display:none;">--:--</span>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex:1;">
+          <div style="min-width:0;">
+            <div style="font-size:15px;font-weight:700;" id="sceneTitle">当前无运行中靶机</div>
+            <div class="mono" id="sceneTarget" style="font-size:12px;color:var(--muted);margin-top:4px;word-break:break-all;">全局最多同时运行 1 个动态靶机（离线题可无限并行）</div>
+          </div>
+          <div style="display:flex;gap:7px;flex-shrink:0;">
+            <button class="sm emerald" id="btnExtendScene" style="display:none;" onclick="extendScene()">延时</button>
+            <button class="sm danger" id="btnStopScene" style="display:none;" onclick="stopScene()">关闭靶机</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Category & Contest Breakdown -->
+    <div class="two-col">
+      <div class="card" style="margin-bottom:0;">
+        <div class="card-head">
+          <h2>📊 按题型分类进度</h2>
+          <span style="font-size:12px;color:var(--muted);">点击任意分类快速筛选下方题单</span>
+        </div>
+        <div id="catList"></div>
+      </div>
+
+      <div class="card" style="margin-bottom:0;">
+        <div class="card-head">
+          <h2>🏆 按赛事进度</h2>
+          <input type="text" id="contestSearch" placeholder="搜索赛事名称..." oninput="renderContests()" style="width:190px;" />
+        </div>
+        <div class="scroll-box tall">
+          <table>
+            <thead>
+              <tr><th>赛事</th><th>进度</th><th>CLI / 历史</th><th>耗时</th></tr>
+            </thead>
+            <tbody id="contestTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Challenge Table -->
+    <div class="card">
+      <div class="card-head">
+        <h2>📚 比赛真题明细</h2>
+        <div class="filters">
+          <select id="fCategory" onchange="resetPageAndLoadChallenges()">
+            <option value="">全部分类</option>
+            <option value="MISC">MISC</option>
+            <option value="Crypto">Crypto</option>
+            <option value="Reverse">Reverse</option>
+            <option value="WEB">WEB</option>
+            <option value="PWN">PWN</option>
+            <option value="Forensics">Forensics</option>
+            <option value="IOT">IOT</option>
+          </select>
+          <input type="text" id="fContest" placeholder="按赛事筛选..." onchange="resetPageAndLoadChallenges()" style="width:155px;" />
+          <input type="text" id="fSearch" placeholder="搜索题名或 ID..." onkeydown="if(event.key==='Enter')resetPageAndLoadChallenges()" style="width:185px;" />
+          <button class="primary sm" onclick="resetPageAndLoadChallenges()">筛选</button>
+          <button class="sm ghost" onclick="clearFilters()">重置</button>
+        </div>
+      </div>
+
+      <div class="pill-bar" id="statusPills">
+        <button class="filter-pill active" data-st="" onclick="setStatusFilter('')">全部</button>
+        <button class="filter-pill" data-st="in_progress" onclick="setStatusFilter('in_progress')">正在做</button>
+        <button class="filter-pill" data-st="solved" onclick="setStatusFilter('solved')">已完成</button>
+        <button class="filter-pill" data-st="todo" onclick="setStatusFilter('todo')">待做</button>
+        <button class="filter-pill" data-st="paused" onclick="setStatusFilter('paused')">挂起</button>
+        <button class="filter-pill pill-deferred" data-st="deferred" id="pillDeferred" onclick="setStatusFilter('deferred')">🧩 暂缓攻坚 (0)</button>
+        <button class="filter-pill" data-st="skipped" onclick="setStatusFilter('skipped')">已跳过</button>
+        <button class="filter-pill" data-st="given_up" onclick="setStatusFilter('given_up')">不可解放弃</button>
+      </div>
+
+      <div style="overflow-x:auto;">
         <table>
           <thead>
             <tr>
-              <th>赛事</th>
-              <th>进度</th>
-              <th>CLI / 历史</th>
-              <th>耗时</th>
+              <th>ID</th><th>状态</th><th>代理</th><th>分类</th><th>赛事</th><th>题目名称</th><th>错次</th><th>耗时</th><th>平台解出</th><th>操作</th>
             </tr>
           </thead>
-          <tbody id="contestTbody"></tbody>
+          <tbody id="chalTbody"></tbody>
         </table>
       </div>
-    </div>
-  </div>
-
-  <!-- Challenge Table -->
-  <div class="card">
-    <div class="card-head">
-      <h2>📚 比赛真题明细</h2>
-      <div class="filters">
-        <select id="fCategory" onchange="resetPageAndLoadChallenges()">
-          <option value="">全部分类</option>
-          <option value="MISC">MISC</option>
-          <option value="Crypto">Crypto</option>
-          <option value="Reverse">Reverse</option>
-          <option value="WEB">WEB</option>
-          <option value="PWN">PWN</option>
-          <option value="Forensics">Forensics</option>
-          <option value="IOT">IOT</option>
-        </select>
-        <input type="text" id="fContest" placeholder="按赛事筛选..." onchange="resetPageAndLoadChallenges()" style="width:155px;" />
-        <input type="text" id="fSearch" placeholder="搜索题名或 ID..." onkeydown="if(event.key==='Enter')resetPageAndLoadChallenges()" style="width:185px;" />
-        <button class="primary sm" onclick="resetPageAndLoadChallenges()">筛选</button>
-        <button class="sm ghost" onclick="clearFilters()">重置</button>
+      <div class="pagination">
+        <span id="pageInfo">第 1 页</span>
+        <div style="display:flex;gap:8px;">
+          <button class="sm" id="btnPrev" onclick="changePage(-1)">← 上一页</button>
+          <button class="sm" id="btnNext" onclick="changePage(1)">下一页 →</button>
+        </div>
       </div>
     </div>
 
-    <div class="pill-bar" id="statusPills">
-      <button class="filter-pill active" data-st="" onclick="setStatusFilter('')">全部</button>
-      <button class="filter-pill" data-st="in_progress" onclick="setStatusFilter('in_progress')">正在做</button>
-      <button class="filter-pill" data-st="solved" onclick="setStatusFilter('solved')">已完成</button>
-      <button class="filter-pill" data-st="todo" onclick="setStatusFilter('todo')">待做</button>
-      <button class="filter-pill" data-st="paused" onclick="setStatusFilter('paused')">挂起</button>
-      <button class="filter-pill pill-deferred" data-st="deferred" id="pillDeferred" onclick="setStatusFilter('deferred')">🧩 暂缓攻坚 (0)</button>
-      <button class="filter-pill" data-st="skipped" onclick="setStatusFilter('skipped')">已跳过</button>
-      <button class="filter-pill" data-st="given_up" onclick="setStatusFilter('given_up')">不可解放弃</button>
-    </div>
-
-    <div style="overflow-x:auto;">
-      <table>
-        <thead>
-          <tr>
-            <th>ID</th>
-            <th>状态</th>
-            <th>代理</th>
-            <th>分类</th>
-            <th>赛事</th>
-            <th>题目名称</th>
-            <th>错次</th>
-            <th>耗时</th>
-            <th>平台解出</th>
-            <th>操作</th>
-          </tr>
-        </thead>
-        <tbody id="chalTbody"></tbody>
-      </table>
-    </div>
-    <div class="pagination">
-      <span id="pageInfo">第 1 页</span>
-      <div style="display:flex;gap:8px;">
-        <button class="sm" id="btnPrev" onclick="changePage(-1)">← 上一页</button>
-        <button class="sm" id="btnNext" onclick="changePage(1)">下一页 →</button>
+    <!-- Timeline & Recent Submissions -->
+    <div class="two-col">
+      <div class="card" style="margin-bottom:0;">
+        <div class="card-head">
+          <h2>📡 实时操作流水</h2>
+        </div>
+        <div class="scroll-box" id="eventsBox"></div>
       </div>
-    </div>
-  </div>
 
-  <!-- Timeline & Recent Submissions -->
-  <div class="two-col">
-    <div class="card" style="margin-bottom:0;">
-      <div class="card-head">
-        <h2>📡 实时操作流水</h2>
-      </div>
-      <div class="scroll-box" id="eventsBox"></div>
-    </div>
-
-    <div class="card" style="margin-bottom:0;">
-      <div class="card-head">
-        <h2>🚩 最近 Flag 提交记录</h2>
-      </div>
-      <div class="scroll-box">
-        <table>
-          <thead>
-            <tr>
-              <th>时间</th>
-              <th>题目</th>
-              <th>结果</th>
-              <th>平台返回</th>
-            </tr>
-          </thead>
-          <tbody id="attemptsTbody"></tbody>
-        </table>
+      <div class="card" style="margin-bottom:0;">
+        <div class="card-head">
+          <h2>🚩 最近 Flag 提交记录</h2>
+        </div>
+        <div class="scroll-box">
+          <table>
+            <thead>
+              <tr><th>时间</th><th>题目</th><th>结果</th><th>平台返回</th></tr>
+            </thead>
+            <tbody id="attemptsTbody"></tbody>
+          </table>
+        </div>
       </div>
     </div>
   </div>
@@ -735,21 +635,12 @@ let pageOffset = 0;
 const pageLimit = 30;
 let totalChallenges = 0;
 let currentStatusFilter = '';
-let liveState = {
-  activeItems: [],
-  fetchedAtMs: 0,
-  sceneExpiresAt: null,
-};
+let liveState = { activeItems: [], fetchedAtMs: 0, sceneExpiresAt: null };
 
 function applySavedTheme() {
   const t = localStorage.getItem('bugku_panel_theme');
-  if (t === 'light') {
-    document.body.classList.add('light');
-    document.getElementById('btnTheme').textContent = '🌙';
-  } else {
-    document.body.classList.remove('light');
-    document.getElementById('btnTheme').textContent = '☀️';
-  }
+  if (t === 'light') { document.body.classList.add('light'); document.getElementById('btnTheme').textContent = '🌙'; }
+  else { document.body.classList.remove('light'); document.getElementById('btnTheme').textContent = '☀️'; }
 }
 function toggleTheme() {
   const isLight = document.body.classList.toggle('light');
@@ -761,61 +652,37 @@ applySavedTheme();
 function fmtDur(sec) {
   if (sec === null || sec === undefined || Number.isNaN(sec)) return 'N/A';
   const t = Math.max(0, Math.floor(sec));
-  const h = Math.floor(t / 3600);
-  const m = Math.floor((t % 3600) / 60);
-  const s = t % 60;
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
   if (h > 0) return `${h}h ${String(m).padStart(2,'0')}m ${String(s).padStart(2,'0')}s`;
   if (m > 0) return `${m}m ${String(s).padStart(2,'0')}s`;
   return `${s}s`;
 }
-
 function fmtTime(ts) {
   if (!ts) return '-';
-  const d = new Date(ts * 1000);
-  const pad = n => String(n).padStart(2, '0');
+  const d = new Date(ts * 1000), pad = n => String(n).padStart(2, '0');
   return `${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
-
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-}
-
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function showToast(msg) {
   const el = document.getElementById('toast');
-  el.textContent = msg;
-  el.classList.add('show');
+  el.textContent = msg; el.classList.add('show');
   clearTimeout(window._toastTimer);
-  window._toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+  window._toastTimer = setTimeout(() => el.classList.remove('show'), 3400);
 }
-
 function catPill(cat) {
   const key = ['MISC','Crypto','Reverse','WEB','PWN','Forensics','IOT'].includes(cat) ? cat : 'Unknown';
   return `<span class="cat-pill cat-${key}">${esc(cat || 'Unknown')}</span>`;
 }
-
 function statusBadge(ch) {
   if (ch.status === 'solved') {
-    if (ch.solve_source === 'cli') return '<span class="badge b-solved-cli">已完成 · CLI</span>';
-    return '<span class="badge b-solved-history">已完成 · 历史</span>';
+    return ch.solve_source === 'cli' ? '<span class="badge b-solved-cli">已完成 · CLI</span>' : '<span class="badge b-solved-history">已完成 · 历史</span>';
   }
-  const map = {
-    todo: ['b-todo', '待做'],
-    in_progress: ['b-in_progress', '正在做'],
-    paused: ['b-paused', '挂起'],
-    deferred: ['b-deferred', '暂缓攻坚'],
-    skipped: ['b-skipped', '已跳过'],
-    given_up: ['b-given_up', '不可解放弃'],
-  };
+  const map = { todo: ['b-todo','待做'], in_progress: ['b-in_progress','正在做'], paused: ['b-paused','挂起'], deferred: ['b-deferred','暂缓攻坚'], skipped: ['b-skipped','已跳过'], given_up: ['b-given_up','不可解放弃'] };
   const [cls, txt] = map[ch.status] || ['b-todo', ch.status];
-  const tip = ch.skip_reason ? ` title="${esc(ch.skip_reason)}"` : '';
-  return `<span class="badge ${cls}"${tip}>${txt}</span>`;
+  return `<span class="badge ${cls}"${ch.skip_reason ? ` title="${esc(ch.skip_reason)}"` : ''}>${txt}</span>`;
 }
-
 function eventTagClass(t) {
-  if (['submit_ok','start','resume','defer','auto_skip','submit_wrong','error','sync','download'].includes(t)) {
-    return `et-${t}`;
-  }
-  return 'et-default';
+  return ['submit_ok','start','resume','defer','auto_skip','submit_wrong','error','sync','download'].includes(t) ? `et-${t}` : 'et-default';
 }
 
 async function fetchOverview() {
@@ -824,6 +691,9 @@ async function fetchOverview() {
   liveState.fetchedAtMs = Date.now();
   const s = overviewData.summary;
 
+  const verEl = document.getElementById('appVersion');
+  if (verEl && overviewData.version) verEl.textContent = `v${overviewData.version}`;
+
   document.getElementById('subInfo').textContent =
     `最近同步 ${fmtTime(overviewData.last_sync_at)} · 错次上限 ${overviewData.config.max_wrong_attempts} 次 · 单题限时 ${fmtDur(overviewData.config.max_solve_time_sec)} · 优先 ≥${overviewData.config.min_solves_default ?? 1} 人已解题`;
 
@@ -831,18 +701,13 @@ async function fetchOverview() {
   if (!overviewData.is_logged_in) {
     btnCookie.className = 'danger';
     btnCookie.textContent = '🔐 登录 Bugku（未登录）';
-    if (!loginCardDismissed && !loginCardAutoShown) {
-      loginCardAutoShown = true;
-      showLoginCard(false);
-    }
+    if (!loginCardDismissed && !loginCardAutoShown) { loginCardAutoShown = true; showLoginCard(false); }
   } else {
     const uname = overviewData.account_username || '已登录';
-    const initial = uname.slice(0, 1).toUpperCase();
     btnCookie.className = 'account-btn';
-    btnCookie.innerHTML = `<span class="account-avatar">${esc(initial)}</span><span>${esc(uname)}</span>`;
+    btnCookie.innerHTML = `<span class="account-avatar">${esc(uname.slice(0,1).toUpperCase())}</span><span>${esc(uname)}</span>`;
   }
 
-  // Sync banner
   const ss = overviewData.sync_state || {};
   const banner = document.getElementById('syncBanner');
   if (ss.running) {
@@ -862,15 +727,10 @@ async function fetchOverview() {
     }
   }
 
-  // Donut Ring (circumference = 2 * pi * 49 = 307.88)
-  const C = 307.88;
-  const total = Math.max(1, s.total);
-  const solvedRatio = Math.min(1, s.solved / total);
-  const cliRatio = Math.min(1, s.solved_cli / total);
-  document.getElementById('ringHist').style.strokeDashoffset = String(C * (1 - solvedRatio));
-  document.getElementById('ringCli').style.strokeDashoffset = String(C * (1 - cliRatio));
+  const C = 307.88, total = Math.max(1, s.total);
+  document.getElementById('ringHist').style.strokeDashoffset = String(C * (1 - Math.min(1, s.solved / total)));
+  document.getElementById('ringCli').style.strokeDashoffset = String(C * (1 - Math.min(1, s.solved_cli / total)));
 
-  // KPIs
   document.getElementById('kTotal').textContent = s.total;
   document.getElementById('kSolved').textContent = s.solved;
   document.getElementById('kSolvedCli').textContent = s.solved_cli;
@@ -886,7 +746,6 @@ async function fetchOverview() {
   document.getElementById('kTotalTime').textContent = s.total_time_human;
   document.getElementById('kAvgTimeSub').textContent = `CLI 均耗时 ${s.avg_cli_solve_human} · 限时 ${fmtDur(overviewData.config.max_solve_time_sec)}`;
 
-  // Live multi-worker panel
   const curCard = document.getElementById('currentChalCard');
   const curListEl = document.getElementById('curChalList');
   const activeList = overviewData.current_challenges || [];
@@ -905,42 +764,30 @@ async function fetchOverview() {
             ${catPill(c.category)} <span style="margin-left:4px;">${esc(c.contest_name || '未知赛事')} · 错次 ${c.wrong_attempts}/${c.max_wrong_attempts}</span>
           </div>
         </div>
-        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+        <div style="display:flex;align-items:center;gap:7px;flex-shrink:0;">
           <div class="timer-pill-sm mono" id="live-timer-${c.id}">${fmtDur(c.elapsed_sec)}</div>
           <button class="sm" onclick="pauseChal(${c.id})">暂停</button>
+          <button class="sm" onclick="resetChal(${c.id})" title="释放回待做池">释放</button>
         </div>
-      </div>
-    `).join('');
+      </div>`).join('');
   } else {
     curCard.classList.remove('active-border');
-    curListEl.innerHTML = `
-      <div class="empty-deck">
-        <span>当前空闲 · 点击右侧按钮复制指令发给任意 AI Agent 即可并行开刷</span>
-        <button class="sm emerald" onclick="copyAgentPrompt()">复制提示词</button>
-      </div>
-    `;
+    curListEl.innerHTML = `<div class="empty-deck"><span>当前空闲 · 点击右侧按钮复制指令发给任意 AI Agent 即可并行开刷</span><button class="sm emerald" onclick="copyAgentPrompt()">复制提示词</button></div>`;
   }
 
-  // Active scene live card
   const sceneCard = document.getElementById('activeSceneCard');
   if (overviewData.active_scene) {
     const sc = overviewData.active_scene;
     sceneCard.classList.add('scene-border');
     liveState.sceneExpiresAt = sc.expires_at || null;
     const ownerTag = sc.worker_id || sc.challenge_worker_id;
-    document.getElementById('sceneTitle').innerHTML =
-      `${ownerTag ? `<span class="worker-badge mono">${esc(ownerTag)}</span>` : ''}#${sc.challenge_id} ${esc(sc.challenge_title)}`;
+    document.getElementById('sceneTitle').innerHTML = `${ownerTag ? `<span class="worker-badge mono">${esc(ownerTag)}</span>` : ''}#${sc.challenge_id} ${esc(sc.challenge_title)}`;
     const target = sc.target_url || sc.raw_info || '已启动（查看详情页获取地址）';
-    document.getElementById('sceneTarget').innerHTML = sc.target_url && sc.target_url.startsWith('http')
-      ? `<a href="${esc(sc.target_url)}" target="_blank">${esc(sc.target_url)}</a>`
-      : esc(target);
+    document.getElementById('sceneTarget').innerHTML = sc.target_url && sc.target_url.startsWith('http') ? `<a href="${esc(sc.target_url)}" target="_blank">${esc(sc.target_url)}</a>` : esc(target);
     const cd = document.getElementById('sceneCountdown');
-    if (sc.expires_at) {
-      cd.style.display = 'inline-block';
-      cd.textContent = fmtDur(sc.expires_at - Date.now() / 1000);
-    } else {
-      cd.style.display = 'none';
-    }
+    if (sc.expires_at) { cd.style.display = 'inline-block'; cd.textContent = fmtDur(sc.expires_at - Date.now() / 1000); }
+    else cd.style.display = 'none';
+    document.getElementById('btnExtendScene').style.display = 'inline-flex';
     document.getElementById('btnStopScene').style.display = 'inline-flex';
   } else {
     sceneCard.classList.remove('scene-border');
@@ -948,6 +795,7 @@ async function fetchOverview() {
     document.getElementById('sceneTitle').textContent = '当前无运行中靶机';
     document.getElementById('sceneTarget').textContent = '全局最多同时运行 1 个动态靶机（离线题可无限并行）';
     document.getElementById('sceneCountdown').style.display = 'none';
+    document.getElementById('btnExtendScene').style.display = 'none';
     document.getElementById('btnStopScene').style.display = 'none';
   }
 
@@ -958,63 +806,39 @@ async function fetchOverview() {
 function renderCategories() {
   const el = document.getElementById('catList');
   const rows = (overviewData && overviewData.by_category) || [];
-  if (!rows.length) {
-    el.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:12px 0;">暂无数据，请先同步题库。</div>';
-    return;
-  }
+  if (!rows.length) { el.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:12px 0;">暂无数据，请先同步题库。</div>'; return; }
   el.innerHTML = rows.map(r => {
     const cliPct = r.total ? (r.solved_cli / r.total * 100) : 0;
     const histPct = r.total ? (r.solved_history / r.total * 100) : 0;
-    return `
-      <div class="cat-item" onclick="filterByCategory('${esc(r.category)}')">
-        <div class="cat-top">
-          <div>${catPill(r.category)}</div>
-          <div class="mono"><strong>${r.solved}</strong><span style="color:var(--muted);">/${r.total} (${r.completion_rate}%)</span></div>
-        </div>
-        <div class="bar-bg">
-          <div class="bar-cli" style="width:${cliPct.toFixed(2)}%"></div>
-          <div class="bar-hist" style="width:${histPct.toFixed(2)}%"></div>
-        </div>
-        <div class="cat-sub">
-          <span>CLI ${r.solved_cli} · 历史 ${r.solved_history} · 均耗时 ${esc(r.avg_cli_solve_human)}</span>
-          <span class="mono">总耗时 ${esc(r.total_time_human)}</span>
-        </div>
-      </div>
-    `;
+    return `<div class="cat-item" onclick="filterByCategory('${esc(r.category)}')">
+      <div class="cat-top"><div>${catPill(r.category)}</div><div class="mono"><strong>${r.solved}</strong><span style="color:var(--muted);">/${r.total} (${r.completion_rate}%)</span></div></div>
+      <div class="bar-bg"><div class="bar-cli" style="width:${cliPct.toFixed(2)}%"></div><div class="bar-hist" style="width:${histPct.toFixed(2)}%"></div></div>
+      <div class="cat-sub"><span>CLI ${r.solved_cli} · 历史 ${r.solved_history} · 均耗时 ${esc(r.avg_cli_solve_human)}</span><span class="mono">总耗时 ${esc(r.total_time_human)}</span></div>
+    </div>`;
   }).join('');
 }
 
 function renderContests() {
   const q = (document.getElementById('contestSearch').value || '').trim().toLowerCase();
-  const rows = ((overviewData && overviewData.by_contest) || [])
-    .filter(r => !q || r.contest_name.toLowerCase().includes(q));
+  const rows = ((overviewData && overviewData.by_contest) || []).filter(r => !q || r.contest_name.toLowerCase().includes(q));
   const tb = document.getElementById('contestTbody');
-  if (!rows.length) {
-    tb.innerHTML = '<tr><td colspan="4" style="color:var(--muted);text-align:center;">暂无匹配赛事</td></tr>';
-    return;
-  }
-  tb.innerHTML = rows.slice(0, 120).map(r => `
-    <tr style="cursor:pointer;" onclick="filterByContest('${esc(r.contest_name)}')">
-      <td><strong>${esc(r.contest_name)}</strong></td>
-      <td class="mono nowrap">${r.solved}/${r.total} <span style="color:var(--muted);">(${r.completion_rate}%)</span></td>
-      <td class="mono nowrap"><span style="color:var(--green);">${r.solved_cli}</span> / <span style="color:var(--accent);">${r.solved_history}</span></td>
-      <td class="mono nowrap" style="color:var(--muted);">${esc(r.total_time_human)}</td>
-    </tr>
-  `).join('');
+  if (!rows.length) { tb.innerHTML = '<tr><td colspan="4" style="color:var(--muted);text-align:center;">暂无匹配赛事</td></tr>'; return; }
+  tb.innerHTML = rows.slice(0, 120).map(r => `<tr style="cursor:pointer;" onclick="filterByContest('${esc(r.contest_name)}')">
+    <td><strong>${esc(r.contest_name)}</strong></td>
+    <td class="mono nowrap">${r.solved}/${r.total} <span style="color:var(--muted);">(${r.completion_rate}%)</span></td>
+    <td class="mono nowrap"><span style="color:var(--nv-acid);">${r.solved_cli}</span> / <span style="color:#7dd3fc;">${r.solved_history}</span></td>
+    <td class="mono nowrap" style="color:var(--muted);">${esc(r.total_time_human)}</td>
+  </tr>`).join('');
 }
 
 function setStatusFilter(st) {
   currentStatusFilter = st;
-  document.querySelectorAll('#statusPills .filter-pill').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.st === st);
-  });
+  document.querySelectorAll('#statusPills .filter-pill').forEach(btn => btn.classList.toggle('active', btn.dataset.st === st));
   resetPageAndLoadChallenges();
 }
 
 async function fetchChallenges() {
-  const params = new URLSearchParams();
-  params.set('limit', String(pageLimit));
-  params.set('offset', String(pageOffset));
+  const params = new URLSearchParams({ limit: String(pageLimit), offset: String(pageOffset) });
   const cat = document.getElementById('fCategory').value;
   const contest = document.getElementById('fContest').value.trim();
   const search = document.getElementById('fSearch').value.trim();
@@ -1022,7 +846,6 @@ async function fetchChallenges() {
   if (cat) params.set('category', cat);
   if (contest) params.set('contest', contest);
   if (search) params.set('search', search);
-
   const res = await fetch('/api/challenges?' + params.toString());
   const data = await res.json();
   totalChallenges = data.total;
@@ -1030,28 +853,21 @@ async function fetchChallenges() {
   if (!data.items.length) {
     tb.innerHTML = '<tr><td colspan="10" style="color:var(--muted);text-align:center;padding:24px;">无匹配题目</td></tr>';
   } else {
-    tb.innerHTML = data.items.map(ch => `
-      <tr>
-        <td class="mono" style="color:var(--muted);">#${ch.id}</td>
-        <td>${statusBadge(ch)}</td>
-        <td>${ch.worker_id ? `<span class="worker-badge mono">${esc(ch.worker_id)}</span>` : '<span style="color:var(--muted);">-</span>'}</td>
-        <td>${catPill(ch.category)}</td>
-        <td style="color:var(--text-2);">${esc(ch.contest_name || '-')}</td>
-        <td>
-          <a href="javascript:void(0)" onclick="openDetail(${ch.id})" style="color:var(--text);font-weight:600;">${esc(ch.title)}</a>
-          <a href="${esc(ch.url)}" target="_blank" style="margin-left:6px;font-size:11px;color:var(--muted);" title="打开 Bugku 原题">↗</a>
-        </td>
-        <td class="mono">${ch.wrong_attempts}/${ch.max_wrong_attempts}</td>
-        <td class="mono">${esc(ch.elapsed_human)}</td>
-        <td class="mono" style="color:var(--muted);">${ch.solves_count}</td>
-        <td>
-          ${(ch.status === 'skipped' || ch.status === 'given_up' || ch.status === 'paused' || ch.status === 'deferred')
-            ? `<button class="sm" onclick="resetChal(${ch.id})">${ch.status === 'deferred' ? '重做' : '重置'}</button>` : ''}
-          ${ch.status === 'in_progress'
-            ? `<button class="sm" onclick="pauseChal(${ch.id})">暂停</button>` : ''}
-        </td>
-      </tr>
-    `).join('');
+    tb.innerHTML = data.items.map(ch => `<tr>
+      <td class="mono" style="color:var(--muted);">#${ch.id}</td>
+      <td>${statusBadge(ch)}</td>
+      <td>${ch.worker_id ? `<span class="worker-badge mono">${esc(ch.worker_id)}</span>` : '<span style="color:var(--muted);">-</span>'}</td>
+      <td>${catPill(ch.category)}</td>
+      <td style="color:var(--text-2);">${esc(ch.contest_name || '-')}</td>
+      <td><a href="javascript:void(0)" onclick="openDetail(${ch.id})" style="color:var(--text);font-weight:600;">${esc(ch.title)}</a> <a href="${esc(ch.url)}" target="_blank" style="margin-left:4px;font-size:11px;color:var(--muted);" title="打开 Bugku 原题">↗</a></td>
+      <td class="mono">${ch.wrong_attempts}/${ch.max_wrong_attempts}</td>
+      <td class="mono">${esc(ch.elapsed_human)}</td>
+      <td class="mono" style="color:var(--muted);">${ch.solves_count}</td>
+      <td>
+        ${['skipped','given_up','paused','deferred'].includes(ch.status) ? `<button class="sm" onclick="resetChal(${ch.id})">${ch.status==='deferred'?'重做':'重置'}</button>` : ''}
+        ${ch.status === 'in_progress' ? `<button class="sm" onclick="pauseChal(${ch.id})">暂停</button>` : ''}
+      </td>
+    </tr>`).join('');
   }
   const curPage = Math.floor(pageOffset / pageLimit) + 1;
   const totalPages = Math.max(1, Math.ceil(totalChallenges / pageLimit));
@@ -1064,130 +880,79 @@ async function fetchEvents() {
   const res = await fetch('/api/events?limit=50');
   const data = await res.json();
   const box = document.getElementById('eventsBox');
-  if (!data.events.length) {
-    box.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:12px 0;">暂无操作记录</div>';
-  } else {
-    box.innerHTML = data.events.map(e => `
-      <div class="event-item">
-        <span class="event-time mono">${fmtTime(e.created_at)}</span>
-        <span class="event-tag mono ${eventTagClass(e.event_type)}">${esc(e.event_type)}</span>
-        <span style="color:var(--text-2);">${esc(e.message)}</span>
-      </div>
-    `).join('');
-  }
+  box.innerHTML = data.events.length ? data.events.map(e => `
+    <div class="event-item">
+      <span class="event-time mono">${fmtTime(e.created_at)}</span>
+      <span class="event-tag mono ${eventTagClass(e.event_type)}">${esc(e.event_type)}</span>
+      <span style="color:var(--text-2);">${esc(e.message)}</span>
+    </div>`).join('') : '<div style="color:var(--muted);font-size:13px;padding:12px 0;">暂无操作记录</div>';
 
   const atb = document.getElementById('attemptsTbody');
-  if (!data.attempts.length) {
-    atb.innerHTML = '<tr><td colspan="4" style="color:var(--muted);text-align:center;">暂无提交记录</td></tr>';
-  } else {
-    atb.innerHTML = data.attempts.map(a => `
-      <tr>
-        <td class="mono" style="color:var(--muted);white-space:nowrap;">${fmtTime(a.created_at)}</td>
-        <td><a href="javascript:void(0)" onclick="openDetail(${a.challenge_id})">#${a.challenge_id}</a> ${esc(a.challenge_title || '')}</td>
-        <td>${a.is_correct ? '<span class="badge b-solved-cli">正确</span>' : '<span class="badge b-skipped">错误</span>'}</td>
-        <td style="color:var(--text-2);">${esc(a.message || '-')}</td>
-      </tr>
-    `).join('');
-  }
+  atb.innerHTML = data.attempts.length ? data.attempts.map(a => `<tr>
+    <td class="mono" style="color:var(--muted);white-space:nowrap;">${fmtTime(a.created_at)}</td>
+    <td><a href="javascript:void(0)" onclick="openDetail(${a.challenge_id})">#${a.challenge_id}</a> ${esc(a.challenge_title || '')}</td>
+    <td>${a.is_correct ? '<span class="badge b-solved-cli">正确</span>' : '<span class="badge b-skipped">错误</span>'}</td>
+    <td style="color:var(--text-2);">${esc(a.message || '-')}</td>
+  </tr>`).join('') : '<tr><td colspan="4" style="color:var(--muted);text-align:center;">暂无提交记录</td></tr>';
 }
 
-function filterByCategory(cat) {
-  document.getElementById('fCategory').value = cat;
-  resetPageAndLoadChallenges();
-  document.getElementById('chalTbody').scrollIntoView({ behavior: 'smooth', block: 'center' });
-}
-
-function filterByContest(contest) {
-  document.getElementById('fContest').value = contest;
-  resetPageAndLoadChallenges();
-  document.getElementById('chalTbody').scrollIntoView({ behavior: 'smooth', block: 'center' });
-}
-
-function jumpToDeferred() {
-  document.getElementById('fCategory').value = '';
-  document.getElementById('fContest').value = '';
-  document.getElementById('fSearch').value = '';
-  setStatusFilter('deferred');
-  document.getElementById('statusPills').scrollIntoView({ behavior: 'smooth', block: 'center' });
-}
-
-function clearFilters() {
-  currentStatusFilter = '';
-  document.querySelectorAll('#statusPills .filter-pill').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.st === '');
-  });
-  document.getElementById('fCategory').value = '';
-  document.getElementById('fContest').value = '';
-  document.getElementById('fSearch').value = '';
-  resetPageAndLoadChallenges();
-}
-
-function resetPageAndLoadChallenges() {
-  pageOffset = 0;
-  fetchChallenges();
-}
-
-function changePage(dir) {
-  pageOffset = Math.max(0, pageOffset + dir * pageLimit);
-  fetchChallenges();
-}
+function filterByCategory(cat) { document.getElementById('fCategory').value = cat; resetPageAndLoadChallenges(); document.getElementById('chalTbody').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+function filterByContest(contest) { document.getElementById('fContest').value = contest; resetPageAndLoadChallenges(); document.getElementById('chalTbody').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+function jumpToDeferred() { document.getElementById('fCategory').value = ''; document.getElementById('fContest').value = ''; document.getElementById('fSearch').value = ''; setStatusFilter('deferred'); document.getElementById('statusPills').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+function clearFilters() { currentStatusFilter = ''; document.querySelectorAll('#statusPills .filter-pill').forEach(btn => btn.classList.toggle('active', btn.dataset.st === '')); document.getElementById('fCategory').value = ''; document.getElementById('fContest').value = ''; document.getElementById('fSearch').value = ''; resetPageAndLoadChallenges(); }
+function resetPageAndLoadChallenges() { pageOffset = 0; fetchChallenges(); }
+function changePage(dir) { pageOffset = Math.max(0, pageOffset + dir * pageLimit); fetchChallenges(); }
 
 async function triggerSync(pages) {
-  const res = await fetch('/api/actions/sync', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ pages, sync_solved: true }),
-  });
+  const res = await fetch('/api/actions/sync', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ pages, sync_solved: true }) });
   const data = await res.json();
   showToast(data.message || '已触发同步');
   await fetchOverview();
 }
-
+async function exportWriteup() {
+  const res = await fetch('/api/actions/export-writeup', { method: 'POST' });
+  const d = await res.json();
+  if (!res.ok) return showToast('导出失败: ' + (d.detail || res.status));
+  showToast(`已生成 Write-up（${d.solved_count} 题 · ${d.embedded_scripts} 份脚本）至 exports/`);
+  await fetchEvents();
+}
 async function resetChal(id) {
   const res = await fetch(`/api/actions/reset/${id}`, { method: 'POST' });
-  if (!res.ok) {
-    const err = await res.json();
-    showToast('重置失败: ' + (err.detail || res.status));
-    return;
-  }
-  showToast(`题目 #${id} 已重置为待做`);
-  await refreshAll();
+  if (!res.ok) { const err = await res.json(); showToast('重置失败: ' + (err.detail || res.status)); return; }
+  showToast(`题目 #${id} 已重置为待做`); await refreshAll();
 }
-
 async function pauseChal(id) {
   const res = await fetch(`/api/actions/pause/${id}`, { method: 'POST' });
-  if (!res.ok) {
-    const err = await res.json();
-    showToast('暂停失败: ' + (err.detail || res.status));
-    return;
-  }
-  showToast(`题目 #${id} 已暂停计时`);
-  await refreshAll();
+  if (!res.ok) { const err = await res.json(); showToast('暂停失败: ' + (err.detail || res.status)); return; }
+  showToast(`题目 #${id} 已暂停计时`); await refreshAll();
 }
-
 async function deferChal(id, defaultReason = '') {
   const reason = window.prompt('请输入移入「暂缓攻坚」分区的原因（可留空）：', defaultReason || '题目可解但过于繁杂/耗时较长');
   if (reason === null) return;
-  const res = await fetch(`/api/actions/defer/${id}`, {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ reason }),
-  });
-  if (!res.ok) {
-    const err = await res.json();
-    showToast('操作失败: ' + (err.detail || res.status));
-    return;
-  }
-  showToast(`题目 #${id} 已移入「暂缓攻坚」分区`);
-  closeModal();
-  await refreshAll();
+  const res = await fetch(`/api/actions/defer/${id}`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ reason }) });
+  if (!res.ok) { const err = await res.json(); showToast('操作失败: ' + (err.detail || res.status)); return; }
+  showToast(`题目 #${id} 已移入「暂缓攻坚」分区`); closeModal(); await refreshAll();
 }
-
 async function stopScene() {
   const res = await fetch('/api/actions/env/stop', { method: 'POST' });
   const data = await res.json();
-  showToast(data.message || '已发送关闭靶机指令');
-  await refreshAll();
+  showToast(data.message || '已发送关闭靶机指令'); await refreshAll();
+}
+async function extendScene() {
+  const res = await fetch('/api/actions/env/extend', { method: 'POST' });
+  const d = await res.json();
+  if (!res.ok) return showToast('续时失败: ' + (d.detail || res.status));
+  showToast('已延长靶机存活时间！'); await refreshAll();
+}
+async function manualSubmitFlag(id) {
+  const inp = document.getElementById('manualFlagInput');
+  const flag = (inp && inp.value || '').trim();
+  if (!flag) return showToast('请先输入 Flag');
+  const res = await fetch(`/api/actions/submit/${id}`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ flag }) });
+  const d = await res.json();
+  if (!res.ok) return showToast('提交失败: ' + (d.detail || res.status));
+  if (d.correct) { showToast(`🎉 Flag 正确！${d.message || ''}`); closeModal(); await refreshAll(); }
+  else { showToast(`❌ ${d.message || 'Flag 错误'}`); await openDetail(id); await refreshAll(); }
 }
 
 async function openDetail(id) {
@@ -1200,65 +965,42 @@ async function openDetail(id) {
     : '<li style="color:var(--muted);">暂无提交记录</li>';
   document.getElementById('modalBody').innerHTML = `
     <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px;font-size:13px;">
-      ${statusBadge(ch)}
-      ${catPill(ch.category)}
+      ${statusBadge(ch)} ${catPill(ch.category)}
       <span>赛事: <strong>${esc(ch.contest_name || '-')}</strong></span>
       <span>耗时: <strong class="mono">${esc(ch.elapsed_human)}</strong></span>
       <span>错次: <strong class="mono">${ch.wrong_attempts}/${ch.max_wrong_attempts}</strong></span>
       <a href="${esc(ch.url)}" target="_blank">打开 Bugku 原题 ↗</a>
-      ${ch.status !== 'solved' && ch.status !== 'deferred'
-        ? `<button class="sm" style="margin-left:auto;border-color:rgba(168,85,247,0.45);color:#c084fc;" onclick="deferChal(${ch.id}, '${esc(ch.skip_reason || '')}')">🧩 移入暂缓攻坚</button>` : ''}
-      ${(ch.status === 'deferred' || ch.status === 'given_up' || ch.status === 'skipped' || ch.status === 'paused')
-        ? `<button class="sm primary" onclick="resetChal(${ch.id}).then(closeModal)">重置为待做</button>` : ''}
+      ${ch.status !== 'solved' && ch.status !== 'deferred' ? `<button class="sm" style="margin-left:auto;border-color:rgba(192,132,252,0.5);color:#e9d5ff;" onclick="deferChal(${ch.id}, '${esc(ch.skip_reason || '')}')">🧩 移入暂缓攻坚</button>` : ''}
+      ${['deferred','given_up','skipped','paused'].includes(ch.status) ? `<button class="sm primary" onclick="resetChal(${ch.id}).then(closeModal)">重置为待做</button>` : ''}
     </div>
-    ${ch.skip_reason ? `<div style="color:${ch.status === 'deferred' ? '#d8b4fe' : 'var(--red)'};font-size:13px;margin-bottom:10px;padding:8px 12px;border-radius:8px;background:${ch.status === 'deferred' ? 'rgba(168,85,247,0.16)' : 'var(--red-soft)'};">${ch.status === 'deferred' ? '暂缓攻坚原因' : '跳过/放弃原因'}: ${esc(ch.skip_reason)}</div>` : ''}
+    ${ch.status !== 'solved' ? `<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;">
+      <input type="text" id="manualFlagInput" placeholder="手动提交 Flag（如 flag{...}）" onkeydown="if(event.key==='Enter')manualSubmitFlag(${ch.id})" style="flex:1;font-family:var(--font-mono);font-size:12.5px;" />
+      <button class="sm primary" onclick="manualSubmitFlag(${ch.id})">提交 Flag</button>
+    </div>` : ''}
+    ${ch.skip_reason ? `<div style="color:${ch.status === 'deferred' ? '#e9d5ff' : 'var(--red)'};font-size:13px;margin-bottom:10px;padding:8px 12px;border-radius:10px;background:${ch.status === 'deferred' ? 'var(--nv-purple-soft)' : 'var(--red-soft)'};">${ch.status === 'deferred' ? '暂缓攻坚原因' : '跳过/放弃原因'}: ${esc(ch.skip_reason)}</div>` : ''}
     ${ch.workspace_path ? `<div style="font-size:12px;color:var(--muted);margin-bottom:10px;">工作目录: <span class="mono">${esc(ch.workspace_path)}</span></div>` : ''}
     ${ch.hint ? `<div style="font-size:13px;margin-bottom:10px;"><strong>提示:</strong> ${esc(ch.hint)}</div>` : ''}
     <div style="font-size:13px;margin-bottom:6px;"><strong>题目描述</strong></div>
     <pre>${esc(ch.description || '(尚未拉取题面详情，执行 bugku show 或 bugku start 后展示)')}</pre>
     <div style="font-size:13px;margin:14px 0 6px;"><strong>提交记录</strong></div>
-    <ul style="margin:0;padding-left:18px;font-size:12.5px;">${attemptsHtml}</ul>
-  `;
+    <ul style="margin:0;padding-left:18px;font-size:12.5px;">${attemptsHtml}</ul>`;
   document.getElementById('detailModal').classList.add('open');
 }
+function closeModal() { document.getElementById('detailModal').classList.remove('open'); }
 
-function closeModal() {
-  document.getElementById('detailModal').classList.remove('open');
-}
-
-let currentCaptchaId = null;
-let loginCardAutoShown = false;
-let loginCardDismissed = false;
-
+let currentCaptchaId = null, loginCardAutoShown = false, loginCardDismissed = false;
 function showLoginCard(forceFocus = true) {
   const card = document.getElementById('loginCard');
-  card.style.display = 'block';
-  loginCardDismissed = false;
+  card.style.display = 'block'; loginCardDismissed = false;
   if (!currentCaptchaId) loadCaptcha();
-  if (forceFocus) {
-    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    const u = document.getElementById('loginUser');
-    if (u) u.focus();
-  }
+  if (forceFocus) { card.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); const u = document.getElementById('loginUser'); if (u) u.focus(); }
 }
-
-function hideLoginCard() {
-  document.getElementById('loginCard').style.display = 'none';
-  loginCardDismissed = true;
-}
-
+function hideLoginCard() { document.getElementById('loginCard').style.display = 'none'; loginCardDismissed = true; }
 function openCookieModal() {
   const card = document.getElementById('loginCard');
-  if (card.style.display === 'block') {
-    hideLoginCard();
-  } else {
-    document.getElementById('cookieStatusMsg').textContent = '';
-    switchAuthTab('pass');
-    showLoginCard(true);
-    loadCaptcha();
-  }
+  if (card.style.display === 'block') hideLoginCard();
+  else { document.getElementById('cookieStatusMsg').textContent = ''; switchAuthTab('pass'); showLoginCard(true); loadCaptcha(); }
 }
-
 function switchAuthTab(tab) {
   const isPass = tab === 'pass';
   document.getElementById('authTabPass').style.display = isPass ? 'block' : 'none';
@@ -1266,160 +1008,66 @@ function switchAuthTab(tab) {
   document.getElementById('tabBtnPass').className = isPass ? 'primary sm' : 'sm';
   document.getElementById('tabBtnCookie').className = isPass ? 'sm' : 'primary sm';
 }
-
 async function loadCaptcha() {
-  const img = document.getElementById('captchaImg');
-  const msgEl = document.getElementById('cookieStatusMsg');
+  const img = document.getElementById('captchaImg'), msgEl = document.getElementById('cookieStatusMsg');
   img.alt = '加载中...';
   try {
     const res = await fetch('/api/auth/captcha?_=' + Date.now());
     const data = await res.json();
-    if (!res.ok) {
-      msgEl.style.color = 'var(--red)';
-      msgEl.textContent = '获取验证码失败: ' + (data.detail || res.status);
-      return;
-    }
-    currentCaptchaId = data.captcha_id;
-    img.src = data.image_data_url;
-    document.getElementById('loginVcode').value = '';
-  } catch (e) {
-    msgEl.style.color = 'var(--red)';
-    msgEl.textContent = '获取验证码失败: ' + e;
-  }
+    if (!res.ok) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '获取验证码失败: ' + (data.detail || res.status); return; }
+    currentCaptchaId = data.captcha_id; img.src = data.image_data_url; document.getElementById('loginVcode').value = '';
+  } catch (e) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '获取验证码失败: ' + e; }
 }
-
 async function submitPasswordLogin() {
   const username = (document.getElementById('loginUser').value || '').trim();
   const password = document.getElementById('loginPass').value || '';
   const vcode = (document.getElementById('loginVcode').value || '').trim();
   const msgEl = document.getElementById('cookieStatusMsg');
-  if (!username || !password || !vcode) {
-    msgEl.style.color = 'var(--red)';
-    msgEl.textContent = '请完整填写账号、密码和验证码';
-    return;
-  }
-  if (!currentCaptchaId) {
-    msgEl.style.color = 'var(--yellow)';
-    msgEl.textContent = '验证码尚未加载完成，已自动刷新，请重新输入新验证码';
-    await loadCaptcha();
-    return;
-  }
-  const btn = document.getElementById('btnPassLogin');
-  btn.disabled = true;
-  msgEl.style.color = 'var(--muted)';
-  msgEl.textContent = '正在向 ctf.bugku.com 登录并同步已解题目...';
+  if (!username || !password || !vcode) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '请完整填写账号、密码和验证码'; return; }
+  if (!currentCaptchaId) { msgEl.style.color = 'var(--yellow)'; msgEl.textContent = '验证码已刷新，请重新输入'; await loadCaptcha(); return; }
+  const btn = document.getElementById('btnPassLogin'); btn.disabled = true;
+  msgEl.style.color = 'var(--muted)'; msgEl.textContent = '正在向 ctf.bugku.com 登录并同步已解题目...';
   try {
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        username,
-        password,
-        vcode,
-        captcha_id: currentCaptchaId,
-        autologin: true,
-      }),
-    });
+    const res = await fetch('/api/auth/login', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ username, password, vcode, captcha_id: currentCaptchaId, autologin: true }) });
     const data = await res.json();
-    if (!res.ok) {
-      msgEl.style.color = 'var(--red)';
-      msgEl.textContent = data.detail || '登录失败';
-      await loadCaptcha();
-      return;
-    }
+    if (!res.ok) { msgEl.style.color = 'var(--red)'; msgEl.textContent = data.detail || '登录失败'; await loadCaptcha(); return; }
     if (data.authenticated) {
       const synced = data.remote_solved_marked !== undefined ? `（已同步账号已解 ${data.remote_solved_marked} 题）` : '';
-      msgEl.style.color = 'var(--green)';
-      msgEl.textContent = `登录成功！用户: ${data.username || username} ${synced}`;
-      document.getElementById('loginPass').value = '';
-      document.getElementById('loginVcode').value = '';
-      currentCaptchaId = null;
-      showToast(`Bugku 登录成功！${synced}`);
-      await refreshAll();
-      setTimeout(() => hideLoginCard(), 1500);
-    } else {
-      msgEl.style.color = 'var(--yellow)';
-      msgEl.textContent = data.message || '账号、密码或验证码错误';
-      await loadCaptcha();
-    }
-  } catch (e) {
-    msgEl.style.color = 'var(--red)';
-    msgEl.textContent = '登录请求异常: ' + e;
-  } finally {
-    btn.disabled = false;
-  }
+      msgEl.style.color = 'var(--nv-acid)'; msgEl.textContent = `登录成功！用户: ${data.username || username} ${synced}`;
+      document.getElementById('loginPass').value = ''; document.getElementById('loginVcode').value = ''; currentCaptchaId = null;
+      showToast(`Bugku 登录成功！${synced}`); await refreshAll(); setTimeout(hideLoginCard, 1500);
+    } else { msgEl.style.color = 'var(--yellow)'; msgEl.textContent = data.message || '账号、密码或验证码错误'; await loadCaptcha(); }
+  } catch (e) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '登录请求异常: ' + e; }
+  finally { btn.disabled = false; }
 }
-
 async function logoutLocal() {
-  await fetch('/api/auth/logout', { method: 'POST' });
-  showToast('已清除本地登录凭据');
-  await refreshAll();
-  document.getElementById('cookieStatusMsg').style.color = 'var(--muted)';
-  document.getElementById('cookieStatusMsg').textContent = '已清除本地登录态';
+  await fetch('/api/auth/logout', { method: 'POST' }); showToast('已清除本地登录凭据'); await refreshAll();
+  document.getElementById('cookieStatusMsg').style.color = 'var(--muted)'; document.getElementById('cookieStatusMsg').textContent = '已清除本地登录态';
 }
-
 async function checkAuthStatus() {
-  const msgEl = document.getElementById('cookieStatusMsg');
-  msgEl.style.color = 'var(--muted)';
-  msgEl.textContent = '正在校验...';
+  const msgEl = document.getElementById('cookieStatusMsg'); msgEl.style.color = 'var(--muted)'; msgEl.textContent = '正在校验...';
   try {
-    const res = await fetch('/api/auth/status');
-    const data = await res.json();
-    if (data.authenticated) {
-      msgEl.style.color = 'var(--green)';
-      msgEl.textContent = `登录有效 · 用户: ${data.username || '已登录'}`;
-      await fetchOverview();
-    } else {
-      msgEl.style.color = 'var(--red)';
-      msgEl.textContent = `未登录: ${data.message || '登录态无效或已过期'}`;
-    }
-  } catch (e) {
-    msgEl.style.color = 'var(--red)';
-    msgEl.textContent = '请求失败: ' + e;
-  }
+    const res = await fetch('/api/auth/status'); const data = await res.json();
+    if (data.authenticated) { msgEl.style.color = 'var(--nv-acid)'; msgEl.textContent = `登录有效 · 用户: ${data.username || '已登录'}`; await fetchOverview(); }
+    else { msgEl.style.color = 'var(--red)'; msgEl.textContent = `未登录: ${data.message || '登录态无效或已过期'}`; }
+  } catch (e) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '请求失败: ' + e; }
 }
-
 async function saveCookie() {
   const raw = (document.getElementById('cookieInput').value || '').trim();
   const msgEl = document.getElementById('cookieStatusMsg');
-  if (!raw) {
-    msgEl.style.color = 'var(--red)';
-    msgEl.textContent = '请先粘贴 Cookie 字符串';
-    return;
-  }
-  const btn = document.getElementById('btnSaveCookie');
-  btn.disabled = true;
-  msgEl.style.color = 'var(--muted)';
-  msgEl.textContent = '正在保存并校验登录态...';
+  if (!raw) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '请先粘贴 Cookie 字符串'; return; }
+  const btn = document.getElementById('btnSaveCookie'); btn.disabled = true;
+  msgEl.style.color = 'var(--muted)'; msgEl.textContent = '正在保存并校验登录态...';
   try {
-    const res = await fetch('/api/auth/cookie', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ cookie: raw }),
-    });
+    const res = await fetch('/api/auth/cookie', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ cookie: raw }) });
     const data = await res.json();
-    if (!res.ok) {
-      msgEl.style.color = 'var(--red)';
-      msgEl.textContent = '保存失败: ' + (data.detail || res.status);
-      return;
-    }
+    if (!res.ok) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '保存失败: ' + (data.detail || res.status); return; }
     if (data.authenticated) {
-      msgEl.style.color = 'var(--green)';
-      msgEl.textContent = `登录成功！用户: ${data.username || '已登录'}`;
-      showToast('Cookie 校验成功！');
-      document.getElementById('cookieInput').value = '';
-      await refreshAll();
-      setTimeout(() => hideLoginCard(), 1200);
-    } else {
-      msgEl.style.color = 'var(--yellow)';
-      msgEl.textContent = `已保存但校验未通过: ${data.message || '请检查 Cookie 是否完整或改用账号密码登录'}`;
-    }
-  } catch (e) {
-    msgEl.style.color = 'var(--red)';
-    msgEl.textContent = '请求失败: ' + e;
-  } finally {
-    btn.disabled = false;
-  }
+      msgEl.style.color = 'var(--nv-acid)'; msgEl.textContent = `登录成功！用户: ${data.username || '已登录'}`;
+      showToast('Cookie 校验成功！'); document.getElementById('cookieInput').value = ''; await refreshAll(); setTimeout(hideLoginCard, 1200);
+    } else { msgEl.style.color = 'var(--yellow)'; msgEl.textContent = `已保存但校验未通过: ${data.message || '请检查 Cookie 是否完整'}`; }
+  } catch (e) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '请求失败: ' + e; }
+  finally { btn.disabled = false; }
 }
 
 async function copyAgentPrompt() {
@@ -1427,35 +1075,20 @@ async function copyAgentPrompt() {
   const prompt = `请你进入目录 ${dir} ，先阅读其中的 AGENTS.md，然后作为主协调器启动【4 个并行子代理】同时刷 Bugku 比赛真题（使用目录里的 .\\bugku.exe）：
 
 绝对红线（必读）：
-- 【严禁重复做已经做过的题目】：启动并行子代理前，主代理必须先执行 .\\bugku.exe sync --solved-only（1秒同步账号最新已解状态）；所有子代理只能通过 .\\bugku.exe next --start --worker <name> 领取未做题目（CLI 会自动过滤所有 solved / remote_solved 题目）；严禁自己挑 workspaces/ 里已存在的旧题或手动对已解题目调用 start；如果某题返回 already_solved: true 必须立刻跳过换下一题！
-- 优先做有人解出且解出人数最多的题（默认 --min-solves 1，按解出数降序）；
-- 需要网盘下载或靶机无法启动的题，CLI 会自动标记跳过并自动切换下一题；
-- 单题默认限时 1 小时（超时自动跳过）；区分两种放弃：
-  - 若题目本身能做、只是过于繁杂/耗时/缺专用工具或大字典，调用 .\\bugku.exe defer <id> --reason "原因" 归入「暂缓攻坚」分区待后续复仇；
-  - 若因靶机不可用/网盘/附件损坏/平台缺参等客观原因无法解，才调用 .\\bugku.exe giveup <id> --reason "原因"！
+- 【严禁重复做已经做过的题目】：启动并行子代理前，主代理必须先执行 .\\bugku.exe sync --solved-only（1秒同步账号最新已解状态）；所有子代理只能通过 .\\bugku.exe next --start --worker <name> 领取未做题目（CLI 自动过滤 solved / remote_solved）；严禁自己挑 workspaces/ 里已存在的旧题！
+- 善用零 Token 自动侦察与内置工具箱：领题返回的 JSON 已直接包含 recon（文件真实类型/伪后缀/尾藏ZIP/小源码预览/Web首屏指纹 + RECON.md）、playbook（方向速查清单）与 handoff；遇到编码剥洋葱可直接调 .\\bugku.exe kit decode，RSA 调 .\\bugku.exe kit rsa，二进制字符串/尾藏ZIP 调 .\\bugku.exe kit strings --carve！
+- 3次验证换假设铁律：同一思路连续验证失败 3 次严禁死磕，立刻换全新假设或 defer！
+- 区分两种暂放：能做但繁杂耗时用 .\\bugku.exe defer <id> --reason "原因" 归入「暂缓攻坚」分区；仅在网盘/靶机不可用/缺参时用 .\\bugku.exe giveup <id> --reason "原因"。
 
 并行分工（防止撞题、防止靶机冲突）：
-- 子代理 sub-scene（1 个）：负责动态靶机题，循环执行 .\\bugku.exe next --start --worker sub-scene --category WEB（或 PWN）
-- 子代理 sub-1 / sub-2 / sub-3（3 个并行）：负责离线无靶机题，各自独立循环执行 .\\bugku.exe next --start --worker <自己的名字> --offline-only（覆盖 Crypto/MISC/Reverse/Forensics，零靶机冲突！）
-
-每个子代理独立循环：
-1. 调用 .\\bugku.exe next --start --worker <worker名>（离线子代理加 --offline-only）原子领取一道未做过、有人解过、可直接开做的题；
-2. 仅在返回的 workspace_path 内解题，不要修改其他子代理的目录；
-3. 解出后执行 .\\bugku.exe submit <题目ID> "<flag>" 提交；错满 5 次或超过 1 小时会自动跳过，切下一题继续！`;
-  try {
-    await navigator.clipboard.writeText(prompt);
-    showToast('已复制多线程并行子代理提示词（已强约束跳过已做题目）！');
-  } catch {
-    window.prompt('复制以下内容直接发给任意 AI Agent：', prompt);
-  }
+- 子代理 sub-scene（1 个）：负责动态靶机题，循环执行 .\\bugku.exe next --start --worker sub-scene --category WEB,PWN
+- 子代理 sub-1 / sub-2 / sub-3（3 个并行）：负责离线无靶机题，各自独立循环执行 .\\bugku.exe next --start --worker <自己的名字> --offline-only（或用 --category / --exclude-category 精确分流，零靶机冲突！）`;
+  try { await navigator.clipboard.writeText(prompt); showToast('已复制多线程并行子代理提示词！'); }
+  catch { window.prompt('复制以下内容直接发给任意 AI Agent：', prompt); }
 }
 
 async function refreshAll() {
-  try {
-    await Promise.all([fetchOverview(), fetchChallenges(), fetchEvents()]);
-  } catch (e) {
-    console.error(e);
-  }
+  try { await Promise.all([fetchOverview(), fetchChallenges(), fetchEvents()]); } catch (e) { console.error(e); }
 }
 
 setInterval(() => {
@@ -1466,16 +1099,12 @@ setInterval(() => {
   }
   if (liveState.sceneExpiresAt) {
     const rem = liveState.sceneExpiresAt - Date.now() / 1000;
-    document.getElementById('sceneCountdown').textContent = rem > 0 ? fmtDur(rem) : '已到期';
+    const scEl = document.getElementById('sceneCountdown');
+    scEl.textContent = rem > 0 ? fmtDur(rem) : '已到期';
+    scEl.style.color = (rem > 0 && rem < 300) ? 'var(--yellow)' : '';
   }
 }, 1000);
-
-setInterval(() => {
-  if (document.getElementById('autoRefresh').checked) {
-    refreshAll();
-  }
-}, 5000);
-
+setInterval(() => { if (document.getElementById('autoRefresh').checked) refreshAll(); }, 5000);
 refreshAll();
 </script>
 </body>

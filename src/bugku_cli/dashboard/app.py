@@ -11,9 +11,10 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
+from .. import __version__
 from ..bugku_client import BugkuError
 from ..config import AppConfig
 from ..service import BugkuService
@@ -54,9 +55,13 @@ class DeferRequest(BaseModel):
     reason: str = ""
 
 
+class SubmitFlagRequest(BaseModel):
+    flag: str
+
+
 def create_app(config: AppConfig | None = None) -> FastAPI:
     cfg = config or AppConfig.load()
-    app = FastAPI(title="Bugku 比赛真题自动刷题进度面板", version="0.1.0")
+    app = FastAPI(title="Bugku 比赛真题自动刷题进度面板", version=__version__)
 
     sync_lock = threading.Lock()
     captcha_store: dict[str, dict[str, Any]] = {}
@@ -82,6 +87,32 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
         )
 
+    @app.get("/static/{asset_path:path}")
+    def serve_static(asset_path: str) -> FileResponse:
+        root = STATIC_DIR.resolve()
+        target = (root / asset_path).resolve()
+        try:
+            target.relative_to(root)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Not found") from exc
+        if not target.is_file() or target.name == "index.html":
+            raise HTTPException(status_code=404, detail="Not found")
+        suffix = target.suffix.lower()
+        media_types = {
+            ".woff2": "font/woff2",
+            ".webp": "image/webp",
+            ".css": "text/css; charset=utf-8",
+            ".svg": "image/svg+xml",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+        }
+        headers = (
+            {"Cache-Control": "public, max-age=31536000, immutable"}
+            if suffix in (".woff2", ".webp")
+            else {"Cache-Control": "public, max-age=3600"}
+        )
+        return FileResponse(target, media_type=media_types.get(suffix), headers=headers)
+
     @app.get("/api/overview")
     def api_overview() -> dict[str, Any]:
         svc = get_svc()
@@ -94,6 +125,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 except Exception:
                     pass
             stats = svc.get_stats()
+            stats["version"] = __version__
             stats["sync_state"] = dict(sync_state)
             stats["root_dir"] = str(cfg.root_dir)
             stats["is_logged_in"] = meta.get("auth_verified") == "1"
@@ -255,6 +287,47 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             return svc.env_stop()
         except BugkuError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            svc.close()
+
+    @app.post("/api/actions/env/extend")
+    def api_extend_env() -> dict[str, Any]:
+        svc = get_svc()
+        try:
+            sc = svc.db.get_active_scene()
+            if not sc:
+                raise HTTPException(status_code=400, detail="当前没有运行中的靶机")
+            return svc.env_extend(int(sc["challenge_id"]))
+        except BugkuError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            svc.close()
+
+    @app.post("/api/actions/submit/{challenge_id}")
+    def api_submit_flag(challenge_id: int, req: SubmitFlagRequest) -> dict[str, Any]:
+        svc = get_svc()
+        try:
+            return svc.submit_flag(challenge_id, req.flag)
+        except BugkuError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            svc.close()
+
+    @app.post("/api/actions/export-writeup")
+    def api_export_writeup() -> dict[str, Any]:
+        svc = get_svc()
+        try:
+            return svc.export_writeup()
+        except BugkuError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            svc.close()
+
+    @app.get("/api/doctor")
+    def api_doctor() -> dict[str, Any]:
+        svc = get_svc()
+        try:
+            return svc.doctor()
         finally:
             svc.close()
 

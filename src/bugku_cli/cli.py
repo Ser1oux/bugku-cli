@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, Optional
 
@@ -11,8 +12,10 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from . import __version__
 from .bugku_client import AuthRequiredError, BugkuError
 from .config import AppConfig
+from .recon import sanitize_text
 from .service import BugkuService, SceneBusyError, format_duration
 
 
@@ -31,14 +34,23 @@ app = typer.Typer(
 )
 auth_app = typer.Typer(help="管理 Bugku 登录 Cookie 与登录状态校验")
 env_app = typer.Typer(help="管理动态靶机（严格单靶机限制）")
+kit_app = typer.Typer(help="内置零依赖 CTF 秒杀工具箱（多层编码剥洋葱 / 10合1 RSA / strings+密码常量+尾藏ZIP提取 / 一键配环境）")
 app.add_typer(auth_app, name="auth")
 app.add_typer(env_app, name="env")
+app.add_typer(kit_app, name="kit")
 
 console = Console()
 
 
 def _get_service() -> BugkuService:
     return BugkuService(AppConfig.load())
+
+
+def _resolve_worker(worker: str) -> str:
+    w = (worker or "").strip()
+    if not w or w.lower() == "auto":
+        return f"agent-{uuid.uuid4().hex[:6]}"
+    return w
 
 
 def _emit(
@@ -51,16 +63,18 @@ def _emit(
     human_render: Any | None = None,
     exit_code: int = 0,
 ) -> None:
+    clean_data = sanitize_text(data)
+    clean_err = sanitize_text(error) if error is not None else None
     if human and human_render is not None and ok:
-        human_render(data)
+        human_render(clean_data)
     else:
         payload: dict[str, Any] = {"ok": ok, "command": command}
         if ok:
-            payload["data"] = data
+            payload["data"] = clean_data
         else:
-            payload["error"] = error
-            if data is not None:
-                payload["data"] = data
+            payload["error"] = clean_err
+            if clean_data is not None:
+                payload["data"] = clean_data
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     if exit_code != 0:
         raise typer.Exit(code=exit_code)
@@ -318,9 +332,10 @@ def list_cmd(
 @app.command("next")
 def next_cmd(
     contest: Optional[str] = typer.Option(None, "--contest", help="限定赛事"),
-    category: Optional[str] = typer.Option(None, "--category", "-c", help="限定分类"),
+    category: Optional[str] = typer.Option(None, "--category", "-c", help="限定分类，支持逗号多选与中英别名（如 Web,Crypto,Reverse）"),
+    exclude_category: Optional[str] = typer.Option(None, "--exclude-category", "-x", help="排除分类，支持逗号多选与中英别名（如 Crypto,WEB,PWN）"),
     worker: str = typer.Option(
-        "default", "--worker", "-w", help="子代理标识（多线程并行时每个子代理传不同名称，如 sub-1、sub-2）"
+        "auto", "--worker", "-w", help="子代理标识（传 auto 或省略时自动生成唯一 ID 防撞）"
     ),
     offline_only: bool = typer.Option(
         False, "--offline-only", help="仅挑选无动态靶机的离线题（跳过 WEB/PWN，适合多线程无冲突并行）"
@@ -331,11 +346,14 @@ def next_cmd(
     deferred: bool = typer.Option(
         False, "--deferred", help="仅从「暂缓攻坚」(deferred) 分区认领题目进行复仇/攻坚"
     ),
+    strategy: str = typer.Option(
+        "solves", "--strategy", help="选题策略：solves（默认高解出优先）/ roi（1-2解优先）/ first-blood（0解优先）"
+    ),
     min_solves: int = typer.Option(
         1, "--min-solves", min=0, help="最低平台解出人数（默认 1，优先做有人解过的题；传 0 允许 0 解题）"
     ),
     start: bool = typer.Option(
-        False, "--start", help="原子认领并立即开始（建目录/下附件/开靶机/开始计时，自动跳过网盘题与坏靶机）"
+        False, "--start", help="原子认领并立即开始（建目录/下附件/2秒自动预侦察/开靶机/开始计时）"
     ),
     no_download: bool = typer.Option(False, "--no-download", help="配合 --start 使用：不下载附件"),
     no_env: bool = typer.Option(False, "--no-env", help="配合 --start 使用：不自动启动靶机"),
@@ -343,15 +361,18 @@ def next_cmd(
 ) -> None:
     """挑选/原子认领下一道待做比赛真题（按解出人数从高到低优先，并发安全，自动跳过网盘与不可用靶机）。"""
     svc = _get_service()
+    eff_worker = _resolve_worker(worker)
     try:
         if start:
             started = svc.claim_next_and_start(
-                worker_id=worker,
+                worker_id=eff_worker,
                 contest=contest,
                 category=category,
+                exclude_category=exclude_category,
                 offline_only=offline_only,
                 include_paused=include_paused,
                 only_deferred=deferred,
+                strategy=strategy,
                 min_solves=min_solves,
                 download=not no_download,
                 start_env=not no_env,
@@ -413,12 +434,14 @@ def claim_cmd(
     count: int = typer.Option(3, "--count", "-n", min=1, max=20, help="一次原子认领的题目数量（供主代理分发给子代理）"),
     prefix: str = typer.Option("sub", "--prefix", help="自动分配的 worker 名称前缀（如 sub-1, sub-2）"),
     contest: Optional[str] = typer.Option(None, "--contest", help="限定赛事"),
-    category: Optional[str] = typer.Option(None, "--category", "-c", help="限定分类"),
+    category: Optional[str] = typer.Option(None, "--category", "-c", help="限定分类（支持逗号多选）"),
+    exclude_category: Optional[str] = typer.Option(None, "--exclude-category", "-x", help="排除分类（支持逗号多选）"),
     offline_only: bool = typer.Option(
         False, "--offline-only", help="仅认领无靶机离线题（Crypto/MISC/Reverse/Forensics）"
     ),
     include_paused: bool = typer.Option(False, "--include-paused", help="允许包含 paused 题目"),
     deferred: bool = typer.Option(False, "--deferred", help="仅从「暂缓攻坚」(deferred) 分区批量认领题目"),
+    strategy: str = typer.Option("solves", "--strategy", help="选题策略（solves / roi / first-blood）"),
     min_solves: int = typer.Option(
         1, "--min-solves", min=0, help="最低平台解出人数（默认 1，优先有人解过的题）"
     ),
@@ -434,9 +457,11 @@ def claim_cmd(
             prefix=prefix,
             contest=contest,
             category=category,
+            exclude_category=exclude_category,
             offline_only=offline_only,
             include_paused=include_paused,
             only_deferred=deferred,
+            strategy=strategy,
             min_solves=min_solves,
             download=not no_download,
             start_env=start_env,
@@ -857,6 +882,170 @@ def env_extend_cmd(
         _handle_error("env extend", exc, human)
     finally:
         svc.close()
+
+
+@app.command("race-solve")
+def race_solve_cmd(
+    challenge_id: int = typer.Argument(..., help="高难 Bugku 题目 ID"),
+    worker: str = typer.Option("auto", "--worker", "-w", help="赛马模型标识（如 codex-race / zcode-race）"),
+    no_download: bool = typer.Option(False, "--no-download", help="不自动下载附件"),
+    human: bool = typer.Option(False, "--human", "-H", help="人类可读输出"),
+) -> None:
+    """多模型赛马攻坚模式：允许多个不同模型在独立子目录 race_<worker>/ 并发攻克同一道难题，谁先出 Flag 谁赢。"""
+    svc = _get_service()
+    try:
+        res = svc.race_solve(challenge_id, worker_id=_resolve_worker(worker), download=not no_download)
+        _emit("race-solve", res, human=human)
+    except Exception as exc:
+        _handle_error("race-solve", exc, human)
+    finally:
+        svc.close()
+
+
+@app.command("doctor")
+def doctor_cmd(human: bool = typer.Option(False, "--human", "-H", help="人类可读输出")) -> None:
+    """1 秒一键体检：检验 Bugku 登录态、本机常用 CTF Python 库与 WSL Linux 工具链。"""
+    svc = _get_service()
+    try:
+        res = svc.doctor()
+
+        def _render(d: dict[str, Any]) -> None:
+            auth = d["auth"]
+            py = d["local_python"]
+            wsl = d.get("wsl") or {}
+            console.print(f"[bold]Bugku 登录:[/bold] {'[green]有效[/green]' if auth.get('authenticated') else '[red]未登录[/red]'} ({auth.get('username') or '-'})")
+            console.print(f"[bold]本机 Python:[/bold] {py.get('version') or '未检测到'} ({py.get('installed_count')}/{py.get('total_checked')} 常用 CTF 库已就绪)" + (f" · 缺失: {', '.join(py.get('missing') or [])}" if py.get('missing') else ""))
+            if wsl.get("available"):
+                console.print(f"[bold]WSL Linux:[/bold] [green]已就绪[/green] ({', '.join(wsl.get('distros') or [])}) · 可用工具: {', '.join(wsl.get('tools') or []) or '待安装'}")
+            else:
+                console.print("[bold]WSL Linux:[/bold] [dim]未安装发行版（可选；装有 WSL/Kali 的机器会自动启用 Linux 工具）[/dim]")
+            for r in d.get("recommendations") or []:
+                console.print(f"  -> {r}")
+
+        _emit("doctor", res, human=human, human_render=_render)
+    except Exception as exc:
+        _handle_error("doctor", exc, human)
+    finally:
+        svc.close()
+
+
+@app.command("export-writeup")
+def export_writeup_cmd(
+    all_solved: bool = typer.Option(False, "--all", help="包含账号历史已解题目（默认仅导出 AI/CLI 解出）"),
+    human: bool = typer.Option(False, "--human", "-H", help="人类可读输出"),
+) -> None:
+    """一键汇总已解题目的题干、Flag 与解题脚本，生成 Markdown Write-up 初稿。"""
+    svc = _get_service()
+    try:
+        res = svc.export_writeup(only_cli=not all_solved)
+        _emit(
+            "export-writeup",
+            res,
+            human=human,
+            human_render=lambda d: console.print(
+                f"[green]Write-up 已生成[/green]（{d['solved_count']} 题 · 内嵌 {d['embedded_scripts']} 份脚本）:\n  {d['writeup_path']}"
+            ),
+        )
+    except Exception as exc:
+        _handle_error("export-writeup", exc, human)
+    finally:
+        svc.close()
+
+
+@app.command("version")
+def version_cmd(human: bool = typer.Option(False, "--human", "-H", help="人类可读输出")) -> None:
+    """显示当前 bugku-cli 版本号。"""
+    _emit("version", {"version": __version__}, human=human, human_render=lambda d: console.print(f"bugku-cli v{d['version']}"))
+
+
+# ---- kit (Built-in Zero-Dependency CTF Solver Toolkit) ----
+
+
+@kit_app.command("decode")
+def kit_decode_cmd(
+    target: str = typer.Argument(..., help="待解码文本或文件路径（自动多层剥洋葱）"),
+    max_depth: int = typer.Option(12, "--max-depth", min=1, max=20),
+    human: bool = typer.Option(False, "--human", "-H", help="人类可读输出"),
+) -> None:
+    """内置零依赖多层编码自动剥洋葱（无需安装 Ciphey / Ares）。"""
+    from .toolkit import decode_onion
+
+    try:
+        p = Path(target)
+        raw = p.read_text(encoding="utf-8", errors="ignore") if (len(target) < 260 and p.is_file()) else target
+        res = decode_onion(raw, max_depth=max_depth)
+
+        def _render(d: dict[str, Any]) -> None:
+            if d["found_flag"]:
+                for h in d["flag_hits"]:
+                    console.print(f"[bold green]HIT ({' -> '.join(h['steps']) or 'direct'})[/bold green]: {h['value']}")
+            else:
+                for it in d["deepest_decodings"][:5]:
+                    console.print(f"[cyan]{' -> '.join(it['steps'])}[/cyan]: {it['preview']}")
+
+        _emit("kit decode", res, human=human, human_render=_render)
+    except Exception as exc:
+        _handle_error("kit decode", exc, human)
+
+
+@kit_app.command("rsa")
+def kit_rsa_cmd(
+    n: Optional[str] = typer.Option(None, "-n"),
+    e: Optional[str] = typer.Option(None, "-e"),
+    c: Optional[str] = typer.Option(None, "-c"),
+    p: Optional[str] = typer.Option(None, "-p"),
+    q: Optional[str] = typer.Option(None, "-q"),
+    n2: Optional[str] = typer.Option(None, "--n2"),
+    e2: Optional[str] = typer.Option(None, "--e2"),
+    c2: Optional[str] = typer.Option(None, "--c2"),
+    factordb: bool = typer.Option(False, "--factordb"),
+    human: bool = typer.Option(False, "--human", "-H"),
+) -> None:
+    """内置零依赖 10 合 1 RSA 自动攻击器。"""
+    from .toolkit import _parse_int, attack_rsa
+
+    try:
+        res = attack_rsa(
+            n=_parse_int(n), e=_parse_int(e), c=_parse_int(c),
+            p=_parse_int(p), q=_parse_int(q), n2=_parse_int(n2),
+            e2=_parse_int(e2), c2=_parse_int(c2), use_factordb=factordb,
+        )
+        _emit("kit rsa", res, human=human)
+    except Exception as exc:
+        _handle_error("kit rsa", exc, human)
+
+
+@kit_app.command("strings")
+def kit_strings_cmd(
+    file_path: str = typer.Argument(..., help="目标文件路径"),
+    min_len: int = typer.Option(5, "--min-len", min=4, max=64),
+    carve: bool = typer.Option(False, "--carve", help="自动提取并解压尾藏 ZIP"),
+    human: bool = typer.Option(False, "--human", "-H"),
+) -> None:
+    """跨平台零依赖 strings + 密码学常量识别 + 尾藏 ZIP 自动提取。"""
+    from .toolkit import inspect_binary_strings
+
+    try:
+        _emit("kit strings", inspect_binary_strings(Path(file_path), min_len=min_len, carve=carve), human=human)
+    except Exception as exc:
+        _handle_error("kit strings", exc, human)
+
+
+@kit_app.command("setup-env")
+def kit_setup_env_cmd(
+    python_libs: bool = typer.Option(False, "--python", help="一键安装 20 个常用 CTF Python 库"),
+    crypto_attacks: bool = typer.Option(False, "--crypto-attacks", help="一键克隆 jvdsn/crypto-attacks 到 tools/"),
+    human: bool = typer.Option(False, "--human", "-H"),
+) -> None:
+    """新电脑一键配齐 CTF Python 库、克隆 crypto-attacks 并输出 WSL/逆向 MCP 指引。"""
+    from .toolkit import bootstrap_environment
+
+    try:
+        cfg = AppConfig.load()
+        res = bootstrap_environment(cfg.root_dir, install_python=python_libs, clone_crypto_attacks=crypto_attacks)
+        _emit("kit setup-env", res, human=human)
+    except Exception as exc:
+        _handle_error("kit setup-env", exc, human)
 
 
 # ---- stats & dashboard ----

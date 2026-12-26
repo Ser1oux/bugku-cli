@@ -17,11 +17,12 @@ uv run pyinstaller --noconfirm --clean --onefile --console `
   src/bugku_cli/cli_main.py
 
 # 2. Build BugkuPanel.exe (Double-click real-time Web Dashboard)
+$staticSrc = Join-Path $PSScriptRoot "src\bugku_cli\dashboard\static"
 uv run pyinstaller --noconfirm --clean --onefile --console `
   --name BugkuPanel `
   --distpath $releaseDir `
   --paths src `
-  --add-data "src/bugku_cli/dashboard/static;bugku_cli/dashboard/static" `
+  --add-data "$staticSrc;bugku_cli\dashboard\static" `
   --collect-submodules bugku_cli `
   --hidden-import uvicorn.logging `
   --hidden-import uvicorn.loops `

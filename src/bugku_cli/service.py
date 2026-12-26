@@ -31,6 +31,7 @@ from .bugku_client import (
 )
 from .config import AppConfig, CATEGORY_NAME_TO_TID
 from .db import Database
+from .recon import detect_wsl_tools, get_category_playbook, run_auto_recon, sanitize_text
 
 
 def slugify(text: str, max_len: int = 48) -> str:
@@ -573,9 +574,11 @@ class BugkuService:
         worker_id: str = "default",
         contest: str | None = None,
         category: str | None = None,
+        exclude_category: str | None = None,
         offline_only: bool = False,
         include_paused: bool = False,
         only_deferred: bool = False,
+        strategy: str = "solves",
         min_solves: int | None = None,
         download: bool = True,
         start_env: bool = True,
@@ -601,9 +604,11 @@ class BugkuService:
                 worker_id=worker_id,
                 contest=contest,
                 category=category,
+                exclude_category=exclude_category,
                 offline_only=offline_only,
                 include_paused=include_paused,
                 only_deferred=only_deferred,
+                strategy=strategy,
                 min_solves=eff_min_solves,
             )
             if claimed is None:
@@ -650,9 +655,11 @@ class BugkuService:
         prefix: str = "sub",
         contest: str | None = None,
         category: str | None = None,
+        exclude_category: str | None = None,
         offline_only: bool = False,
         include_paused: bool = False,
         only_deferred: bool = False,
+        strategy: str = "solves",
         min_solves: int | None = None,
         download: bool = True,
         start_env: bool = False,
@@ -682,9 +689,11 @@ class BugkuService:
                 worker_id=wid,
                 contest=contest,
                 category=category,
+                exclude_category=exclude_category,
                 offline_only=offline_only,
                 include_paused=include_paused,
                 only_deferred=only_deferred,
+                strategy=strategy,
                 min_solves=eff_min_solves,
             )
             if row is None:
@@ -1335,23 +1344,114 @@ class BugkuService:
             now=ready_ts,
         )
         cur_scene = self.db.get_active_scene()
-        return {
-            "already_solved": False,
-            "auto_skipped": False,
-            "worker_id": worker_id,
-            "challenge": self._serialize_challenge(fresh, now=ready_ts),
-            "workspace_path": str(ws),
-            "downloaded_files": downloaded_files,
-            "downloaded_files_info": self._inspect_downloaded_files(downloaded_files),
-            "related_challenges": related_challenges,
-            "sibling_attachments": sibling_attachments,
-            "download_warning": download_warning,
-            "scene": cur_scene if (cur_scene and cur_scene["challenge_id"] == challenge_id) else None,
-            "scene_result": scene_result,
-            "scene_busy": scene_busy,
-            "scene_warning": scene_warning,
-            "auto_paused_challenges": auto_paused,
-        }
+        active_sc = cur_scene if (cur_scene and cur_scene["challenge_id"] == challenge_id) else None
+        recon_report = run_auto_recon(ws, target_url=(active_sc or {}).get("target_url"))
+        existing_scripts: list[dict[str, Any]] = []
+        script_exts = {".py", ".sh", ".js", ".ts", ".c", ".cpp", ".go", ".rb", ".sage", ".ps1"}
+        if ws.is_dir():
+            for sp in sorted(ws.rglob("*")):
+                if sp.is_file() and sp.suffix.lower() in script_exts and not str(sp.relative_to(ws)).startswith("attachments"):
+                    try:
+                        existing_scripts.append({"file": str(sp.relative_to(ws)).replace("\\", "/"), "size": sp.stat().st_size})
+                    except OSError:
+                        pass
+        prior_events = [
+            {"event_type": e["event_type"], "message": e["message"]}
+            for e in self.db.list_events(challenge_id=challenge_id, limit=10)
+            if e["event_type"] in ("defer", "pause", "submit_wrong", "giveup")
+        ]
+        handoff: dict[str, Any] | None = None
+        if prior_events or existing_scripts or fresh.get("skip_reason"):
+            handoff = {
+                "previous_skip_reason": fresh.get("skip_reason"),
+                "previous_events": prior_events,
+                "existing_scripts": existing_scripts,
+            }
+        return sanitize_text(
+            {
+                "already_solved": False,
+                "auto_skipped": False,
+                "worker_id": worker_id,
+                "challenge": self._serialize_challenge(fresh, now=ready_ts),
+                "workspace_path": str(ws),
+                "downloaded_files": downloaded_files,
+                "downloaded_files_info": self._inspect_downloaded_files(downloaded_files),
+                "related_challenges": related_challenges,
+                "sibling_attachments": sibling_attachments,
+                "download_warning": download_warning,
+                "scene": active_sc,
+                "scene_result": scene_result,
+                "scene_busy": scene_busy,
+                "scene_warning": scene_warning,
+                "recon": recon_report,
+                "playbook": get_category_playbook(fresh.get("category") or "Unknown"),
+                "handoff": handoff,
+                "auto_paused_challenges": auto_paused,
+            }
+        )
+
+    def race_solve(
+        self,
+        challenge_id: int,
+        *,
+        worker_id: str = "racer",
+        download: bool = True,
+    ) -> dict[str, Any]:
+        """Multi-model racing mode: allows multiple models to attack the SAME hard Bugku challenge in parallel
+        inside isolated `race_<worker>/` directories without overwriting each other's files."""
+        self.reconcile_idle()
+        now = time.time()
+        ch, _ = self.refresh_detail(challenge_id)
+        if ch["status"] == "solved" or ch.get("remote_solved"):
+            return sanitize_text(
+                {
+                    "already_solved": True,
+                    "worker_id": worker_id,
+                    "challenge": self._serialize_challenge(ch, now=now),
+                    "message": f"题目 #{challenge_id} 已解出，无需赛马。",
+                }
+            )
+        related_challenges, sibling_attachments = self._collect_siblings_info(ch)
+        ws = self._ensure_workspace(ch, related_challenges=related_challenges)
+        downloaded_files: list[str] = []
+        if download and ch.get("attachment_url"):
+            try:
+                downloaded_files = self.download_attachments(challenge_id)
+            except Exception:
+                pass
+        racer_dir = ws / f"race_{slugify(worker_id, max_len=24)}"
+        racer_dir.mkdir(parents=True, exist_ok=True)
+        cur_scene = self.db.get_active_scene()
+        active_sc = cur_scene if (cur_scene and cur_scene["challenge_id"] == challenge_id) else None
+        recon_report = run_auto_recon(ws, target_url=(active_sc or {}).get("target_url"))
+        if ch["status"] in ("todo", "paused", "deferred"):
+            self.db.update_challenge_fields(
+                challenge_id,
+                status="in_progress",
+                worker_id=worker_id,
+                active_session_start=now,
+                last_activity_at=now,
+                started_at=ch["started_at"] or now,
+                updated_at=now,
+            )
+        fresh = self.db.get_challenge(challenge_id) or ch
+        self.db.log_event("start", f"[赛马 {worker_id}] 加入并发攻坚 #{challenge_id} ({fresh['title']})", challenge_id=challenge_id, now=now)
+        return sanitize_text(
+            {
+                "race_mode": True,
+                "already_solved": False,
+                "worker_id": worker_id,
+                "challenge": self._serialize_challenge(fresh, now=now),
+                "shared_workspace_path": str(ws),
+                "racer_dir": str(racer_dir),
+                "downloaded_files": downloaded_files,
+                "related_challenges": related_challenges,
+                "sibling_attachments": sibling_attachments,
+                "scene": active_sc,
+                "recon": recon_report,
+                "playbook": get_category_playbook(fresh.get("category") or "Unknown"),
+            }
+        )
 
     def pause_challenge(self, challenge_id: int) -> dict[str, Any]:
         self.reconcile_idle()
@@ -1542,12 +1642,27 @@ class BugkuService:
         self.reconcile_idle()
         now = time.time()
         clean_flag = flag.strip()
+        if len(clean_flag) >= 2 and clean_flag[0] == clean_flag[-1] and clean_flag[0] in ("`", '"', "'"):
+            clean_flag = clean_flag[1:-1].strip()
         if not clean_flag:
             raise BugkuError("Flag 不能为空。")
 
         ch = self.db.get_challenge(challenge_id)
         if ch is None:
             ch, _ = self.refresh_detail(challenge_id)
+
+        bad_markers = ("Traceback (most recent call last)", "<!DOCTYPE", "<html", "SyntaxError:", "FileNotFoundError:")
+        if "\n" in clean_flag or "\r" in clean_flag or len(clean_flag) > 200 or any(m in clean_flag for m in bad_markers):
+            return {
+                "correct": False,
+                "sanity_blocked": True,
+                "auto_skipped": False,
+                "wrong_attempts": ch["wrong_attempts"],
+                "max_wrong_attempts": self.config.max_wrong_attempts,
+                "remaining_attempts": max(0, self.config.max_wrong_attempts - ch["wrong_attempts"]),
+                "message": "提交内容包含换行、超长字符或疑似程序报错/HTML，已本地拦截，未消耗提交次数！请提取纯净 Flag 后重试。",
+                "challenge": self._serialize_challenge(ch, now=now),
+            }
 
         if ch["status"] == "solved":
             return {
@@ -1881,3 +1996,155 @@ class BugkuService:
             "by_category": finalize_buckets(by_category, "category"),
             "by_contest": finalize_buckets(by_contest, "contest_name"),
         }
+
+    def export_writeup(self, *, only_cli: bool = True) -> dict[str, Any]:
+        """Generate a clean Markdown Write-up draft compiling solved Bugku challenges, flags, and solver scripts."""
+        from datetime import datetime
+
+        all_rows = self.db.fetch_all_challenges()
+        solved = [
+            c for c in all_rows
+            if c["status"] == "solved" and (not only_cli or c.get("solve_source") == "cli")
+        ]
+        solved.sort(key=lambda c: (str(c.get("category") or "").lower(), -(int(c.get("solves_count") or 0)), int(c["id"])))
+
+        attempts = self.db.list_attempts(limit=10000)
+        flag_by_cid: dict[int, str] = {}
+        for a in attempts:
+            if a.get("is_correct") and a.get("challenge_id") is not None:
+                flag_by_cid[int(a["challenge_id"])] = str(a.get("flag_submitted") or "")
+
+        exports_dir = self.config.root_dir / "exports"
+        exports_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        wu_path = exports_dir / f"bugku_writeup_{stamp}.md"
+
+        script_exts = {".py", ".sh", ".js", ".ts", ".c", ".cpp", ".go", ".rb", ".sage", ".ps1"}
+        lang_map = {".py": "python", ".sh": "bash", ".js": "javascript", ".ts": "typescript", ".c": "c", ".cpp": "cpp", ".go": "go", ".rb": "ruby", ".sage": "python", ".ps1": "powershell"}
+
+        lines = [
+            "# Bugku 比赛真题 Write-up 汇总",
+            "",
+            f"- **生成时间**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+            f"- **收录题目数**: {len(solved)} 题（{'仅 AI/CLI 解出' if only_cli else '全部已解'}）",
+            "",
+            "| ID | 方向 | 赛事 | 题目 | 耗时 | Flag |",
+            "| ---: | --- | --- | --- | ---: | --- |",
+        ]
+        for c in solved:
+            cid = int(c["id"])
+            fl = flag_by_cid.get(cid) or "-"
+            el = format_duration(self.compute_elapsed_sec(c))
+            lines.append(f"| #{cid} | {c.get('category') or '-'} | {c.get('contest_name') or '-'} | {c['title']} | {el} | `{fl}` |")
+
+        lines.extend(["", "---", ""])
+        embedded_scripts = 0
+        for idx, c in enumerate(solved, start=1):
+            cid = int(c["id"])
+            fl = flag_by_cid.get(cid) or ""
+            lines.append(f"## {idx}. [#{cid}] [{c.get('category')}] {c['title']}")
+            lines.append("")
+            if fl:
+                lines.append(f"- **Flag**: `{fl}`")
+            lines.append(f"- **赛事**: {c.get('contest_name') or '-'} | **耗时**: {format_duration(self.compute_elapsed_sec(c))}")
+            lines.append("")
+            if c.get("description"):
+                lines.extend(["### 题目描述", "", str(c["description"]).strip(), ""])
+            ws = Path(c["workspace_path"]) if c.get("workspace_path") else None
+            if ws and ws.is_dir():
+                scripts: list[Path] = []
+                for p in sorted(ws.rglob("*")):
+                    if not p.is_file() or p.suffix.lower() not in script_exts:
+                        continue
+                    if str(p.relative_to(ws)).startswith("attachments"):
+                        continue
+                    try:
+                        if 0 < p.stat().st_size <= 16384:
+                            scripts.append(p)
+                    except OSError:
+                        continue
+                    if len(scripts) >= 3:
+                        break
+                if scripts:
+                    lines.extend(["### 解题脚本", ""])
+                    for sp in scripts:
+                        rel = str(sp.relative_to(ws)).replace("\\", "/")
+                        lang = lang_map.get(sp.suffix.lower(), "")
+                        code = sp.read_text(encoding="utf-8", errors="replace").rstrip()
+                        lines.append(f"#### `{rel}`\n\n```{lang}\n{code}\n```\n")
+                        embedded_scripts += 1
+            lines.extend(["---", ""])
+
+        wu_path.write_text("\n".join(lines), encoding="utf-8")
+        self.db.log_event("export", f"已导出 Bugku Write-up（{len(solved)} 题 / {embedded_scripts} 份脚本）：{wu_path.name}")
+        return sanitize_text(
+            {
+                "solved_count": len(solved),
+                "embedded_scripts": embedded_scripts,
+                "writeup_path": str(wu_path),
+            }
+        )
+
+    def doctor(self) -> dict[str, Any]:
+        """1-second readiness check: Bugku auth, local Python CTF libs, and WSL Linux toolchain."""
+        import shutil
+        import subprocess
+
+        try:
+            auth = self.auth_status()
+        except Exception as exc:
+            auth = {"authenticated": False, "reason": str(exc)}
+        py_exe = shutil.which("python") or shutil.which("python3")
+        py_mods_wanted = [
+            "Crypto", "gmpy2", "sympy", "z3", "PIL", "scapy", "requests",
+            "bs4", "openpyxl", "docx", "capstone", "pwn", "elftools",
+            "exifread", "oletools", "numpy", "scipy", "pypdf", "py7zr", "rarfile",
+        ]
+        py_mods: dict[str, bool] = {}
+        py_version = None
+        if py_exe:
+            probe_code = (
+                "import json, sys; mods=" + json.dumps(py_mods_wanted) + "; out={}\n"
+                "for m in mods:\n"
+                "  try: __import__(m); out[m]=True\n"
+                "  except Exception: out[m]=False\n"
+                "print(json.dumps({'version': sys.version.split()[0], 'mods': out}))"
+            )
+            try:
+                proc = subprocess.run([py_exe, "-c", probe_code], capture_output=True, text=True, timeout=15)
+                if proc.returncode == 0 and proc.stdout.strip():
+                    parsed = json.loads(proc.stdout.strip().splitlines()[-1])
+                    py_version = parsed.get("version")
+                    py_mods = parsed.get("mods") or {}
+            except Exception:
+                pass
+
+        wsl_info = detect_wsl_tools(force_refresh=True)
+        missing_mods = [m for m, ok in py_mods.items() if not ok]
+        recs: list[str] = []
+        if not auth.get("authenticated"):
+            recs.append("当前未登录 Bugku：请在 BugkuPanel.exe 顶部登录栏登录或运行 `bugku auth set-cookie`。")
+        if missing_mods:
+            recs.append(f"建议补充安装 Python 解题库：{', '.join(missing_mods)}（或运行 `bugku kit setup-env --python`）")
+        if not recs:
+            recs.append("全部体检项通过，随时可开刷！")
+
+        from bugku_cli import __version__
+
+        return sanitize_text(
+            {
+                "version": __version__,
+                "ready": bool(auth.get("authenticated")),
+                "auth": auth,
+                "local_python": {
+                    "executable": py_exe,
+                    "version": py_version,
+                    "installed_count": sum(1 for v in py_mods.values() if v),
+                    "total_checked": len(py_mods_wanted),
+                    "missing": missing_mods,
+                    "modules": py_mods,
+                },
+                "wsl": wsl_info,
+                "recommendations": recs,
+            }
+        )

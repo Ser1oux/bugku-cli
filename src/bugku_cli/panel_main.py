@@ -11,6 +11,7 @@ import webbrowser
 
 import uvicorn
 
+from bugku_cli import __version__
 from bugku_cli.config import AppConfig
 from bugku_cli.dashboard.app import create_app
 
@@ -55,7 +56,7 @@ def main() -> None:
 
     cfg = AppConfig.load()
     print("=" * 56)
-    print("  Bugku 比赛真题自动刷题 · 本地实时进度面板")
+    print(f"  Bugku 比赛真题自动刷题 · 本地实时进度面板 v{__version__}")
     print("=" * 56)
     print(f"  面板地址 : {URL}")
     print(f"  数据目录 : {cfg.data_dir}")

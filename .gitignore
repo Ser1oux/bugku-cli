@@ -8,7 +8,10 @@ release/
 *.spec
 data/
 workspaces/
+exports/
+tools/
 .env
 *.db
 *.db-shm
 *.db-wal
+auth.json

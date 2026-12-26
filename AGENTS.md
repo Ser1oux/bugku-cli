@@ -56,9 +56,21 @@ Bugku 平台限制**全局同时最多开启 1 个动态靶机**，但**离线/�
    - `workspace_path`（本题独立目录，内含 `CHALLENGE.md`、`challenge.json` 与 `attachments/`）
    - `downloaded_files`（已下载附件路径）
    - `scene`（若有动态靶机，包含 `target_url` / `raw_info`）
+   - `recon`（2 秒零 Token 自动预侦察：真实文件头/伪后缀/尾藏ZIP/小源码预览/Web首屏指纹，并同步落盘 `RECON.md`）
+   - `playbook`（按题型自动注入的高命中速查单 + 3 次失败换假设铁律）
+   - `handoff`（若该题此前被暂缓/暂停，自动附带已有脚本与历史原因）
    - `scene_busy`（如果为 `true`，说明唯一靶机正被其他子代理占用；可等待 `.\bugku.exe env start <id> --worker <w> --wait 120`，或切离线题）
 
-3. **在专属 `workspace_path` 内独立分析与解题**：
+3. **在专属 `workspace_path` 内独立分析与解题（内置零依赖工具箱 + WSL 自动探测）**：
+   - 内置零依赖工具箱（即使裸机 Windows 也可直接调用）：
+     - `.\bugku.exe kit decode "<文本或文件路径>"`（自动多层编码剥洋葱）
+     - `.\bugku.exe kit rsa -n <N> -e <E> -c <C> [--factordb]`（10 合 1 纯 Python RSA 攻击器）
+     - `.\bugku.exe kit strings <文件路径> [--carve]`（跨平台 `strings` + 密码常量识别 + 尾藏 ZIP 提取）
+     - `.\bugku.exe doctor --human`（1 秒检查登录态、本机 Python CTF 库与 WSL Linux 工具链）
+     - `.\bugku.exe race-solve <ID> --worker <模型名>-race`（多模型赛马并发攻克同一高难题）
+     - `.\bugku.exe export-writeup`（一键汇总已解题干、Flag 与脚本生成 Write-up 初稿）
+   - 若 `recon.wsl` 显示已就绪，可直接用 `wsl <命令>`（配合 `recon.wsl.workspace_path`）调用原生 Linux 二进制/取证工具。
+   - **3 次验证换假设铁律**：同一思路连续验证失败 3 次严禁死磕，立刻换全新假设或 `defer`。
    - 所有脚本和临时文件只写在自己的 `workspace_path` 内，严禁修改其他子代理的题目目录。
    - 靶机常用指令：
      - 查看当前靶机：`.\bugku.exe env status`
